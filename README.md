@@ -1,5 +1,16 @@
 # MIDI 瀑布流练习器（midi_waterfall）
 
+## 下载（Releases）
+
+最新构建的二进制在 [Releases](../../releases/latest) 里：
+
+| 平台 | 文件 | 说明 |
+| --- | --- | --- |
+| Windows x64 | `SEEPIANO-Setup-0.1.0.exe` | Inno Setup 安装包（per-user 安装到 `%LOCALAPPDATA%\Programs\SEEPIANO`，带卸载器） |
+| Android arm64 | `SEEPIANO-android-arm64.apk` | 直接侧载安装（Android 8.0+） |
+
+源码构建与使用说明见下文。
+
 Flutter 钢琴 MIDI 播放/练习应用（Windows 桌面优先）：导入 MIDI → TinySoundFont 实时合成音频 →
 Synthesia 风格的竖向瀑布流（琴键置底，音符块下落至命中线）→ 虚拟双手 → 可编辑音符并导出标准 MIDI。
 
