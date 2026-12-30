@@ -153,6 +153,38 @@ class Song {
   }
 
   double get durationSeconds => tempoMap.tickToSeconds(endTick.round());
+
+  // —— 力度可视化：曲内归一化（p10 → 0%，p90 → 100%） ——
+  int? _velLow;
+  int? _velHigh;
+
+  void _ensureVelocityRange() {
+    if (_velLow != null) return;
+    final v = notes.map((n) => n.velocity).toList()..sort();
+    if (v.isEmpty) {
+      _velLow = 0;
+      _velHigh = 127;
+      return;
+    }
+    int q(double f) => v[((v.length - 1) * f).round()];
+    _velLow = q(0.10);
+    _velHigh = q(0.90);
+  }
+
+  /// 力度归一化百分比（0–100）：以本曲音符力度的 p10 → 0%、p90 → 100% 线性映射，
+  /// 比 1–127 的绝对值更能拉开一首曲子里力度的差别。
+  /// 退化情况（全曲力度相同）退回按 1–127 的原始比例。
+  int velocityPercent(Note note) {
+    _ensureVelocityRange();
+    final lo = _velLow!;
+    final hi = _velHigh!;
+    if (hi <= lo) {
+      final p = (note.velocity / 127 * 100).round();
+      return p < 0 ? 0 : (p > 100 ? 100 : p);
+    }
+    final t = (note.velocity - lo) / (hi - lo);
+    return (t.clamp(0.0, 1.0) * 100).round();
+  }
 }
 
 class _OpenNote {

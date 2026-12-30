@@ -1157,6 +1157,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                               repaint: _clock,
                               positionProvider: () => _clock.positionSeconds,
                               showFingering: v.showFingering,
+                              velocityMode: v.velocityMode,
                               fingerBadgeColor: scheme.primary,
                               fingerTextColor: scheme.onPrimary,
                               selectedNoteId:
@@ -1348,6 +1349,12 @@ class _PlayerScreenState extends State<PlayerScreen>
             final cur = settings.value;
             if (value == 'fingering') {
               settings.update(cur.copyWith(showFingering: !cur.showFingering));
+            } else if (value == 'velocity_bright') {
+              settings.update(
+                  cur.copyWith(velocityMode: cur.velocityMode == 1 ? 0 : 1));
+            } else if (value == 'velocity_number') {
+              settings.update(
+                  cur.copyWith(velocityMode: cur.velocityMode == 2 ? 0 : 2));
             } else if (value == 'adjust') {
               setState(() {
                 _noteAdjustMode = !_noteAdjustMode;
@@ -1372,6 +1379,16 @@ class _PlayerScreenState extends State<PlayerScreen>
               value: 'fingering',
               checked: settings.value.showFingering,
               child: const Text('开启指法'),
+            ),
+            CheckedPopupMenuItem<String>(
+              value: 'velocity_bright',
+              checked: settings.value.velocityMode == 1,
+              child: const Text('力度显示：亮度'),
+            ),
+            CheckedPopupMenuItem<String>(
+              value: 'velocity_number',
+              checked: settings.value.velocityMode == 2,
+              child: const Text('力度显示：数字'),
             ),
             PopupMenuItem<String>(
               value: 'adjust',

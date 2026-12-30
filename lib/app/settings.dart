@@ -20,6 +20,7 @@ class AppSettings {
     this.showLeftHand = false,
     this.showRightHand = false,
     this.showFingering = false,
+    this.velocityMode = 0,
     this.sf2History = const <String>[],
     this.homeBackdrop = const BackdropConfig(),
     this.playerBackdrop = const BackdropConfig(),
@@ -47,6 +48,9 @@ class AppSettings {
 
   /// 指法：开启后在琴键位置实时显示正在弹奏音符的手指序号（1–5）。
   final bool showFingering;
+
+  /// 力度显示模式：0 = 关，1 = 亮度，2 = 数字（归一化百分比）。
+  final int velocityMode;
 
   /// 之前加载过的 SF2 路径（新的在前）。
   final List<String> sf2History;
@@ -80,6 +84,7 @@ class AppSettings {
     bool? showLeftHand,
     bool? showRightHand,
     bool? showFingering,
+    int? velocityMode,
     List<String>? sf2History,
     BackdropConfig? homeBackdrop,
     BackdropConfig? playerBackdrop,
@@ -97,6 +102,7 @@ class AppSettings {
       showLeftHand: showLeftHand ?? this.showLeftHand,
       showRightHand: showRightHand ?? this.showRightHand,
       showFingering: showFingering ?? this.showFingering,
+      velocityMode: velocityMode ?? this.velocityMode,
       sf2History: sf2History ?? this.sf2History,
       homeBackdrop: homeBackdrop ?? this.homeBackdrop,
       playerBackdrop: playerBackdrop ?? this.playerBackdrop,
@@ -116,6 +122,7 @@ class AppSettings {
         'showLeftHand': showLeftHand,
         'showRightHand': showRightHand,
         'showFingering': showFingering,
+        'velocityMode': velocityMode,
         'sf2History': sf2History,
         'homeBackdrop': homeBackdrop.toJson(),
         'playerBackdrop': playerBackdrop.toJson(),
@@ -135,6 +142,8 @@ class AppSettings {
       showLeftHand: j['showLeftHand'] as bool? ?? true,
       showRightHand: j['showRightHand'] as bool? ?? true,
       showFingering: j['showFingering'] as bool? ?? false,
+      velocityMode: (j['velocityMode'] as num?)?.toInt() ??
+          (j['showVelocity'] == true ? 2 : 0),
       sf2History: <String>[
         for (final e in (j['sf2History'] as List? ?? const <Object?>[]))
           if (e is String) e,

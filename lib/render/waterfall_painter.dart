@@ -34,6 +34,7 @@ class WaterfallPainter extends CustomPainter {
     required Listenable repaint,
     required this.positionProvider,
     this.showFingering = false,
+    this.velocityMode = 0,
     this.fingerBadgeColor = const Color(0xFF6750A4),
     this.fingerTextColor = const Color(0xFFFFFFFF),
     this.selectedNoteId,
@@ -57,6 +58,9 @@ class WaterfallPainter extends CustomPainter {
   final Song song;
   final WaterfallConfig config;
   final bool showFingering;
+
+  /// 力度显示模式：0 = 关，1 = 亮度，2 = 数字（归一化百分比）。
+  final int velocityMode;
   final Color fingerBadgeColor;
   final Color fingerTextColor;
 
@@ -142,6 +146,10 @@ class WaterfallPainter extends CustomPainter {
       if (fxNoteId == n.id && fxFromColor != null && !fxDelete) {
         color = Color.lerp(fxFromColor, color, fxProgress.clamp(0.0, 1.0))!;
       }
+      if (velocityMode == 1) {
+        color =
+            _velocityBrightnessColor(color, song.velocityPercent(n) / 100.0);
+      }
       // 一丢丢圆角（比原来的 3 更圆润些，但不至于变成胶囊）
       final rr = RRect.fromRectAndRadius(rect, const Radius.circular(6));
 
@@ -207,6 +215,9 @@ class WaterfallPainter extends CustomPainter {
           Paint()..color = const Color(0xCCFFFFFF),
         );
       }
+      if (velocityMode == 2 && !(fxDelete && fxNoteId == n.id)) {
+        _paintVelocityLabel(canvas, rect, color, n);
+      }
     }
 
     // 命中线
@@ -226,6 +237,58 @@ class WaterfallPainter extends CustomPainter {
 
   double _futureWindowSeconds(Size size) =>
       size.height * (1 - config.keyboardFraction) / config.pixelsPerSecond;
+
+  /// 力度显示·亮度模式：力度越大颜色越浓/越实，越小越淡。
+  /// 有纯色背景时向背景色 lerp；背景是图片/透明时用透明度表达。
+  Color _velocityBrightnessColor(Color c, double t) {
+    final bg = backgroundColor;
+    if (bg.a > 0.01) {
+      return Color.lerp(bg, c, 0.30 + 0.70 * t)!;
+    }
+    return c.withValues(alpha: c.a * (0.30 + 0.70 * t));
+  }
+
+  /// 力度标签的 TextPainter 缓存（按 "标签|文字深浅" 复用，避免每帧重新 layout）。
+  static final Map<String, TextPainter> _velocityLabelCache =
+      <String, TextPainter>{};
+
+  /// 力度显示模式：在音符块里（靠近前缘/底部）画归一化力度百分比，
+  /// 宽度不够时整体缩放裁进音符块内；实在太小就跳过。
+  void _paintVelocityLabel(Canvas canvas, Rect rect, Color noteColor, Note n) {
+    final label = '${song.velocityPercent(n)}%';
+    final darkText = noteColor.computeLuminance() > 0.45;
+    final tp = _velocityLabelCache.putIfAbsent(
+      '$label|$darkText',
+      () => TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            color: darkText ? const Color(0xDD000000) : const Color(0xF2FFFFFF),
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+            height: 1.0,
+          ),
+        ),
+        textDirection: ui.TextDirection.ltr,
+        maxLines: 1,
+      )..layout(),
+    );
+    final maxW = rect.width - 4;
+    final maxH = rect.height - 8;
+    if (maxW <= 2 || maxH <= 2) return;
+    var scale = 1.0;
+    if (tp.width > maxW) scale = maxW / tp.width;
+    if (tp.height * scale > maxH) scale = maxH / tp.height;
+    if (scale < 0.30) return; // 太小看不清，宁可不画
+    final cx = rect.center.dx;
+    final cy = rect.bottom - 5 - (tp.height * scale) / 2; // 靠近音符前缘
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(rect, const Radius.circular(6)));
+    canvas.translate(cx, cy);
+    canvas.scale(scale);
+    tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+    canvas.restore();
+  }
 
   Color _noteColor(Note n) {
     final colorInt = appearance.colorFor(n);
@@ -338,6 +401,7 @@ class WaterfallPainter extends CustomPainter {
       oldDelegate.song != song ||
       oldDelegate.config != config ||
       oldDelegate.showFingering != showFingering ||
+      oldDelegate.velocityMode != velocityMode ||
       oldDelegate.fingerBadgeColor != fingerBadgeColor ||
       oldDelegate.fingerTextColor != fingerTextColor ||
       oldDelegate.selectedNoteId != selectedNoteId ||
