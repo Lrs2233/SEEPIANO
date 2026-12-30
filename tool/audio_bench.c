@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #include "../windows/native/tsf_impl.c"
 
@@ -38,6 +39,30 @@ static int cmp_ev(const void* a, const void* b) {
     if (x->t > y->t) return 1;
     if (x->type != y->type) return x->type - y->type; /* off(0) before on(1) */
     return 0;
+}
+
+
+/* 与 mw_audio.c 相同的 look-ahead 限幅器（bench 验证用） */
+#define BL_LA 240
+static float bl_l[BL_LA], bl_r[BL_LA];
+static int bl_pos = 0; static float bl_env = 0.0f, bl_gain = 1.0f;
+static float bl_min_gain = 1.0f;
+static void bench_limiter(float* out, int frames) {
+    const float threshold = 0.98f;
+    for (int i = 0; i < frames; i++) {
+        float l = out[i * 2], r = out[i * 2 + 1];
+        float al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+        float pk = al > ar ? al : ar;
+        if (pk > bl_env) bl_env = pk; else bl_env *= 0.9997f;
+        float target = bl_env > threshold ? threshold / bl_env : 1.0f;
+        if (target < bl_gain) bl_gain += (target - bl_gain) * 0.25f;
+        else bl_gain += (target - bl_gain) * 0.0002f;
+        float dl = bl_l[bl_pos], dr = bl_r[bl_pos];
+        bl_l[bl_pos] = l; bl_r[bl_pos] = r;
+        if (++bl_pos >= BL_LA) bl_pos = 0;
+        out[i * 2] = dl * bl_gain; out[i * 2 + 1] = dr * bl_gain;
+        if (bl_gain < bl_min_gain) bl_min_gain = bl_gain;
+    }
 }
 
 int main(int argc, char** argv) {
@@ -91,6 +116,8 @@ int main(int argc, char** argv) {
     double wall = 0.0, maxBlock = 0.0;
     long blocks = 0, saturated = 0;
     int maxPlaying = 0;
+    double peakAbs = 0.0, rmsSum = 0.0;
+    long clipSamples = 0, totalSamples = 0;
     while (pos < end) {
         double t_end = pos + (double)block / 48000.0;
         while (cursor < count * 2 && ev[cursor].t < t_end) {
@@ -101,7 +128,15 @@ int main(int argc, char** argv) {
         double a = now_sec();
         tsf_render_float(f, buf, block, 0);
         double dt = now_sec() - a;
+        bench_limiter(buf, block);
         wall += dt; blocks++;
+        for (int s2 = 0; s2 < block * 2; s2++) {
+            double x = buf[s2] < 0 ? -buf[s2] : buf[s2];
+            if (x > peakAbs) peakAbs = x;
+            if (x > 1.0) clipSamples++;
+            rmsSum += (double)buf[s2] * (double)buf[s2];
+        }
+        totalSamples += block * 2;
         if (dt > maxBlock) maxBlock = dt;
         int playing = 0;
         for (int v = 0; v < f->voiceNum; v++) if (f->voices[v].playingPreset != -1) playing++;
@@ -112,6 +147,7 @@ int main(int argc, char** argv) {
     double audio = end - start;
     printf("cap=%d  range=%.0f-%.0fs  wall=%.2fs audio=%.0fs RTF=%.2f  maxBlock=%.2fms  maxPlaying=%d/%d  saturatedBlocks=%ld/%ld\n",
            cap, start, end, wall, audio, wall / audio, maxBlock * 1000.0, maxPlaying, cap, saturated, blocks);
+    printf("        peak=%.3f  clipped=%.2f%%  rms=%.3f  minGain=%.3f\n", peakAbs, 100.0 * (double)clipSamples / (double)totalSamples, sqrt(rmsSum / (double)totalSamples), bl_min_gain);
     tsf_close(f);
     free(ev); free(ton); free(toff); free(keys); free(vels);
     return 0;

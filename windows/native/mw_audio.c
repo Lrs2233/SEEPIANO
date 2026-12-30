@@ -74,6 +74,8 @@ static struct {
 static void mw_note_on_locked(int key, int vel);
 static void mw_note_off_locked(int key);
 static void mw_seek_locked(double seconds);
+static void mw_limiter_reset(void);
+static void mw_limiter_process(float* out, int frames);
 
 static void mw_lock(void) {
     if (g.mutex_ready) ma_mutex_lock(&g.mutex);
@@ -163,6 +165,7 @@ static void mw_seek_locked(double seconds) {
 
     if (g.font) tsf_reset(g.font);
     memset(g.voices, 0, sizeof(g.voices));
+    mw_limiter_reset();
 
     /* 重放该位置上正在发声的音符（按事件顺序模拟 on/off 状态）。 */
     int active[128];
@@ -185,6 +188,51 @@ static void mw_seek_locked(double seconds) {
 
 /* ---------------- 音频回调 ---------------- */
 
+
+/* ---------------- 主输出峰值限幅器（look-ahead） ----------------
+ * TSF 把全部 voice 直接相加、不做限幅：密集和弦/踏板段实测峰值 1.5~2.3，
+ * 超过 ±1 后被声卡硬削波 → 破音。这里在送出前做平滑峰值限制：
+ *   - 5 ms 前瞻（延迟线）：提前把增益降下来，避免峰值过冲
+ *   - 快 attack / 慢 release，阈值 0.98
+ * 不削波，只在峰值时平滑压低一点增益。
+ */
+#define MW_LIM_LOOKAHEAD 240 /* 5 ms @ 48 kHz */
+static float mw_lim_l[MW_LIM_LOOKAHEAD];
+static float mw_lim_r[MW_LIM_LOOKAHEAD];
+static int mw_lim_pos = 0;
+static float mw_lim_env = 0.0f;
+static float mw_lim_gain = 1.0f;
+
+static void mw_limiter_reset(void) {
+    memset(mw_lim_l, 0, sizeof(mw_lim_l));
+    memset(mw_lim_r, 0, sizeof(mw_lim_r));
+    mw_lim_pos = 0;
+    mw_lim_env = 0.0f;
+    mw_lim_gain = 1.0f;
+}
+
+static void mw_limiter_process(float* out, int frames) {
+    const float threshold = 0.98f;
+    for (int i = 0; i < frames; i++) {
+        float l = out[i * 2], r = out[i * 2 + 1];
+        float al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+        float pk = al > ar ? al : ar;
+        /* 峰值包络：瞬时上升，慢释放 */
+        if (pk > mw_lim_env) mw_lim_env = pk;
+        else mw_lim_env *= 0.9997f;
+        float target = mw_lim_env > threshold ? threshold / mw_lim_env : 1.0f;
+        if (target < mw_lim_gain) mw_lim_gain += (target - mw_lim_gain) * 0.25f;
+        else mw_lim_gain += (target - mw_lim_gain) * 0.0002f;
+        /* 输出延迟了 MW_LIM_LOOKAHEAD 帧；增益变化提前作用于未来的峰值 */
+        float dl = mw_lim_l[mw_lim_pos], dr = mw_lim_r[mw_lim_pos];
+        mw_lim_l[mw_lim_pos] = l;
+        mw_lim_r[mw_lim_pos] = r;
+        if (++mw_lim_pos >= MW_LIM_LOOKAHEAD) mw_lim_pos = 0;
+        out[i * 2] = dl * mw_lim_gain;
+        out[i * 2 + 1] = dr * mw_lim_gain;
+    }
+}
+
 static void mw_data_callback(ma_device* device, void* output, const void* input, ma_uint32 frame_count) {
     (void)device;
     (void)input;
@@ -204,6 +252,7 @@ static void mw_data_callback(ma_device* device, void* output, const void* input,
             memset(out, 0, (size_t)frame_count * 2 * sizeof(float));
             mw_render_placeholder_locked(out, frame_count);
         }
+        mw_limiter_process(out, (int)frame_count);
         g.preview_frames_left -= (int)frame_count;
         if (g.preview_frames_left <= 0) mw_note_off_locked(g.preview_key);
         mw_unlock();
@@ -231,6 +280,8 @@ static void mw_data_callback(ma_device* device, void* output, const void* input,
         memset(out, 0, (size_t)frame_count * 2 * sizeof(float));
         mw_render_placeholder_locked(out, frame_count);
     }
+
+    mw_limiter_process(out, (int)frame_count);
 
     if (g.preview_frames_left > 0) {
         g.preview_frames_left -= (int)frame_count;
