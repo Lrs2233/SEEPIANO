@@ -186,6 +186,30 @@ class DeleteNoteCommand implements EditCommand {
 }
 
 /// 撤销/重做栈。
+/// 复合命令（批量编辑）：把多个子命令当作一步执行 / 撤销。
+class CompositeCommand implements EditCommand {
+  CompositeCommand(this.commands, {this.label = '批量编辑'});
+
+  final List<EditCommand> commands;
+
+  @override
+  final String label;
+
+  @override
+  void apply() {
+    for (final c in commands) {
+      c.apply();
+    }
+  }
+
+  @override
+  void undo() {
+    for (final c in commands.reversed) {
+      c.undo();
+    }
+  }
+}
+
 class CommandHistory {
   final List<EditCommand> _undo = <EditCommand>[];
   final List<EditCommand> _redo = <EditCommand>[];

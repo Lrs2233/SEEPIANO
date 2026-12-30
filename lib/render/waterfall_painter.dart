@@ -39,6 +39,7 @@ class WaterfallPainter extends CustomPainter {
     this.fingerTextColor = const Color(0xFFFFFFFF),
     this.selectedNoteId,
     this.liftedNoteId,
+    this.multiSelectedIds,
     this.fxNoteId,
     this.fxFromColor,
     this.fxProgress = 1.0,
@@ -69,6 +70,9 @@ class WaterfallPainter extends CustomPainter {
 
   /// 长按悬浮拖动中的音符（抬升阴影 + 描边）。
   final int? liftedNoteId;
+
+  /// 框选多选的音符 id 集合（桌面编辑模式批量编辑）。
+  final Set<int>? multiSelectedIds;
 
   /// 编辑过渡效果：染色（fxFromColor → 当前色，fxProgress 0..1）/ 删除（缩小）
   final int? fxNoteId;
@@ -106,9 +110,14 @@ class WaterfallPainter extends CustomPainter {
 
     _paintGrid(canvas, size, strategy, now);
 
+    // 可见窗口（按 tickOff 二分，不再每帧扫全表）——高亮/涟漪/指法都复用它
+    final futureTicks =
+        tempo.secondsToTick(now + _futureWindowSeconds(size)) - nowTick;
+    final visible = visibleNotes(song, nowTick, futureTicks);
+
     // 键盘 + 当前按键高亮（高亮色 = 该音符的颜色）
     final pressedColors = <int, Color>{};
-    for (final n in song.notes) {
+    for (final n in visible) {
       if (n.tickOn <= nowTick && nowTick < song.soundingEndTick(n)) {
         pressedColors[n.key] = _noteColor(n);
       }
@@ -117,13 +126,10 @@ class WaterfallPainter extends CustomPainter {
 
     // 指法：开启后在琴键位置实时显示正在弹奏音符的手指序号（取代虚拟双手渲染）
     if (showFingering) {
-      _paintFingerNumbers(canvas, size, strategy, nowTick);
+      _paintFingerNumbers(canvas, size, strategy, nowTick, visible);
     }
 
     // 音符块
-    final futureTicks =
-        tempo.secondsToTick(now + _futureWindowSeconds(size)) - nowTick;
-    final visible = visibleNotes(song, nowTick, futureTicks);
     final fill = Paint();
     for (final n in visible) {
       var rect = strategy.noteRect(
@@ -195,7 +201,8 @@ class WaterfallPainter extends CustomPainter {
         fill.color = color;
         canvas.drawRRect(rr, fill);
       }
-      if (selectedNoteId == n.id) {
+      final boxSelected = multiSelectedIds?.contains(n.id) ?? false;
+      if (selectedNoteId == n.id || boxSelected) {
         canvas.drawRRect(
           rr,
           Paint()
@@ -222,7 +229,7 @@ class WaterfallPainter extends CustomPainter {
 
     // 命中线
     // 击键涟漪：半透明、快速消失的圆（颜色随音符配色）
-    _paintKeyHitRipples(canvas, size, strategy, nowTick, now);
+    _paintKeyHitRipples(canvas, size, strategy, nowTick, now, visible);
 
     // 命中线
     final hit = strategy.hitLine(size, config);
@@ -300,12 +307,12 @@ class WaterfallPainter extends CustomPainter {
   /// 击键涟漪：音符起音瞬间在琴键上画一个半透明、快速淡出的圆；
   /// 大小随配色键宽、颜色随该音符的外观色（主题配色）。
   void _paintKeyHitRipples(Canvas canvas, Size size, LayoutStrategy strategy,
-      int nowTick, double now) {
+      int nowTick, double now, List<Note> visible) {
     final tempo = song.tempoMap;
     final hit = strategy.hitLine(size, config);
     final avgKeyW = config.keyWidth(size.width);
     const duration = 0.32; // 秒
-    for (final n in song.notes) {
+    for (final n in visible) {
       if (n.tickOn > nowTick) continue;
       final elapsed = now - tempo.tickToSeconds(n.tickOn);
       if (elapsed < 0 || elapsed > duration) continue;
@@ -324,8 +331,8 @@ class WaterfallPainter extends CustomPainter {
   }
 
   /// 指法：在当前发声音符的琴键位置绘制手指序号徽章（1=拇指 … 5=小指）。
-  void _paintFingerNumbers(
-      Canvas canvas, Size size, LayoutStrategy strategy, int nowTick) {
+  void _paintFingerNumbers(Canvas canvas, Size size, LayoutStrategy strategy,
+      int nowTick, List<Note> visible) {
     final kb = strategy.keyboardRect(size, config);
     final keyW = config.keyWidth(size.width);
     final radius = (keyW * 0.8).clamp(8.0, 15.0);
@@ -336,7 +343,7 @@ class WaterfallPainter extends CustomPainter {
       ..color = fingerTextColor.withValues(alpha: 0.9)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
-    for (final n in song.notes) {
+    for (final n in visible) {
       final f = n.finger;
       if (f == null || f < 1 || f > 5) continue;
       if (n.tickOn > nowTick || nowTick >= n.tickOff) continue;
@@ -411,6 +418,7 @@ class WaterfallPainter extends CustomPainter {
       oldDelegate.fxDelete != fxDelete ||
       oldDelegate.fxFromColor != fxFromColor ||
       oldDelegate.editMode != editMode ||
+      !setEquals(oldDelegate.multiSelectedIds, multiSelectedIds) ||
       oldDelegate.showResizeHandle != showResizeHandle ||
       oldDelegate.appearance != appearance ||
       oldDelegate.fillImage != fillImage ||

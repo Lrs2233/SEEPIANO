@@ -183,4 +183,42 @@ void main() {
       expect(() => AssignTrackCommand(note, 2), throwsArgumentError);
     });
   });
+
+  group('CompositeCommand（框选批量编辑）', () {
+    test('批量改轨道：一次 undo 全部还原', () {
+      final song = buildSong(<List<int>>[
+        <int>[60, 0, 480],
+        <int>[64, 240, 720],
+        <int>[67, 480, 960],
+      ]);
+      final doc = SongDocument(song);
+      final cmd = CompositeCommand(<EditCommand>[
+        for (final n in song.notes.where((n) => n.tickOn > 0))
+          AssignTrackCommand(n, 1),
+      ]);
+      doc.apply(cmd);
+      expect(song.notes.where((n) => n.track == 1).length, 2);
+      doc.undo();
+      expect(song.notes.every((n) => n.track == 0), true);
+      doc.redo();
+      expect(song.notes.where((n) => n.track == 1).length, 2);
+    });
+
+    test('批量删除：一次 undo 全部还回来', () {
+      final song = buildSong(<List<int>>[
+        <int>[60, 0, 480],
+        <int>[64, 240, 720],
+        <int>[67, 480, 960],
+      ]);
+      final doc = SongDocument(song);
+      final notes = song.notes.toList();
+      final cmd = CompositeCommand(
+          <EditCommand>[for (final n in notes) DeleteNoteCommand(song, n)]);
+      doc.apply(cmd);
+      expect(song.notes, isEmpty);
+      doc.undo();
+      expect(song.notes.length, 3);
+      expect(song.notes.map((n) => n.key).toList(), <int>[60, 64, 67]);
+    });
+  });
 }

@@ -147,9 +147,20 @@ class Song {
     return _endTickCache = m.toDouble();
   }
 
+  /// 按 tickOff 升序的索引表（惰性缓存，供 visibleNotes 二分用）。
+  List<int>? _tickOffOrder;
+  List<int> get tickOffOrder {
+    final cached = _tickOffOrder;
+    if (cached != null) return cached;
+    final idx = List<int>.generate(notes.length, (i) => i);
+    idx.sort((a, b) => notes[a].tickOff.compareTo(notes[b].tickOff));
+    return _tickOffOrder = idx;
+  }
+
   /// 音符被编辑（移动 / 改时值 / 增删）后清掉时长缓存。
   void invalidateTimingCache() {
     _endTickCache = null;
+    _tickOffOrder = null;
   }
 
   double get durationSeconds => tempoMap.tickToSeconds(endTick.round());

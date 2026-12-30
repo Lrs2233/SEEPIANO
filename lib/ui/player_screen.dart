@@ -55,6 +55,14 @@ class _PlayerScreenState extends State<PlayerScreen>
   Note? _selectedNote;
   Note? _dragNote;
   bool _dragResize = false;
+
+  // —— 桌面编辑模式：框选批量编辑 ——
+  bool _boxSelecting = false;
+  Offset? _boxStart;
+  Offset? _boxNow;
+  Size _boxSize = Size.zero;
+  WaterfallConfig? _boxConfig;
+  final Set<int> _multiSelectedIds = <int>{};
   int _dragOrigTickOn = 0;
   int _dragOrigTickOff = 0;
   int _dragOrigKey = 0;
@@ -126,6 +134,9 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   bool _serviceRunning = false;
 
+  /// 播放状态（只随 play/pause 变化）——顶栏播放按钮用它驱动，避免每帧重建。
+  final ValueNotifier<bool> _playingNotifier = ValueNotifier<bool>(false);
+
   // 编辑动画：染色（Color.lerp） / 删除（缩小）过渡
   late final AnimationController _noteFx;
   int? _fxNoteId;
@@ -145,8 +156,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// Android 后台播放：播放 → 启动前台服务（通知常驻）；暂停 / 播完 → 停止服务。
   /// 后台时 Flutter 不再产帧（界面不渲染），原生音频线程继续出声。
   void _onClockPlayState() {
-    if (!Platform.isAndroid) return;
     final playing = _clock.isPlaying;
+    if (_playingNotifier.value != playing) _playingNotifier.value = playing;
+    if (!Platform.isAndroid) return;
     if (playing == _serviceRunning) return;
     _serviceRunning = playing;
     if (playing) {
@@ -302,6 +314,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
     _fillImage?.dispose();
     _noteFx.dispose();
+    _playingNotifier.dispose();
     _clock.dispose();
     super.dispose();
   }
@@ -446,7 +459,18 @@ class _PlayerScreenState extends State<PlayerScreen>
         widget.song, config, size, _clock.positionSeconds, d.localPosition);
     if (note == null) {
       _dragNote = null;
-      _beginPan(d);
+      if (!Platform.isAndroid && _editMode) {
+        // 桌面编辑模式：空白处按住拖动 → 框选（批量编辑）
+        setState(() {
+          _boxSelecting = true;
+          _boxStart = d.localPosition;
+          _boxNow = d.localPosition;
+          _boxSize = size;
+          _boxConfig = config;
+        });
+      } else {
+        _beginPan(d);
+      }
       return;
     }
     _dragNote = note;
@@ -479,6 +503,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _updateDrag(DragUpdateDetails d, Size size, WaterfallConfig config) {
+    if (_boxSelecting) {
+      setState(() => _boxNow = d.localPosition);
+      return;
+    }
     if (_dragNote == null) {
       _updatePan(d, size);
       return;
@@ -518,6 +546,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _endDrag() {
+    if (_boxSelecting) {
+      _finishBoxSelect();
+      return;
+    }
     final n = _dragNote;
     if (n == null) {
       _endPan();
@@ -551,6 +583,72 @@ class _PlayerScreenState extends State<PlayerScreen>
     _dragNote = null;
     _dragResize = false;
     setState(() {});
+  }
+
+  // ---------- 桌面编辑模式：框选批量编辑 ----------
+
+  /// 结束框选：把矩形覆盖到的音符加入多选。
+  void _finishBoxSelect() {
+    final a = _boxStart;
+    final b = _boxNow;
+    final cfg = _boxConfig;
+    final size = _boxSize;
+    if (a == null || b == null || cfg == null || size.isEmpty) {
+      setState(() => _boxSelecting = false);
+      return;
+    }
+    final sel = Rect.fromPoints(a, b);
+    final tempo = widget.song.tempoMap;
+    final now = _clock.positionSeconds;
+    final ids = <int>{};
+    if (sel.width > 3 || sel.height > 3) {
+      for (final n in widget.song.notes) {
+        final r = const VerticalLayout().noteRect(
+          n,
+          tempo.tickToSeconds(n.tickOn),
+          tempo.tickToSeconds(n.tickOff),
+          now,
+          size,
+          cfg,
+        );
+        if (r != null && r.overlaps(sel)) ids.add(n.id);
+      }
+    }
+    setState(() {
+      _boxSelecting = false;
+      _boxStart = null;
+      _boxNow = null;
+      _multiSelectedIds
+        ..clear()
+        ..addAll(ids);
+      _selectedNote = null;
+    });
+  }
+
+  List<Note> _multiSelectedNotes() =>
+      widget.song.notes.where((n) => _multiSelectedIds.contains(n.id)).toList();
+
+  void _batchAssignTrack(int track) {
+    final notes = _multiSelectedNotes().where((n) => n.track != track).toList();
+    if (notes.isEmpty) return;
+    _doc.apply(CompositeCommand(
+      <EditCommand>[for (final n in notes) AssignTrackCommand(n, track)],
+      label: '批量切换轨道',
+    ));
+    setState(() {});
+  }
+
+  void _batchDelete() {
+    final notes = _multiSelectedNotes();
+    if (notes.isEmpty) return;
+    _doc.apply(CompositeCommand(
+      <EditCommand>[for (final n in notes) DeleteNoteCommand(widget.song, n)],
+      label: '批量删除音符',
+    ));
+    setState(() {
+      _multiSelectedIds.clear();
+      _selectedNote = null;
+    });
   }
 
   Future<bool> _exportEditedMidiDialog() async {
@@ -742,6 +840,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// Delete：删除当前选中的音符（可撤销）。
   void _deleteSelectedNote() {
     if (!_editMode) return;
+    if (_multiSelectedIds.isNotEmpty) {
+      _batchDelete();
+      return;
+    }
     final n = _selectedNote;
     if (n == null) return;
     _doc.apply(DeleteNoteCommand(widget.song, n));
@@ -912,7 +1014,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _onEditTap(Offset p, Size size, WaterfallConfig config) {
     final note =
         hitTestNote(widget.song, config, size, _clock.positionSeconds, p);
-    setState(() => _selectedNote = note);
+    setState(() {
+      _selectedNote = note;
+      _multiSelectedIds.clear();
+    });
     // 单击选中音符 → 播放该音符的声音
     if (note != null) _engine?.previewNote(note.key);
   }
@@ -1070,6 +1175,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     onPressed: () => setState(() {
                                       _editMode = false;
                                       _selectedNote = null;
+                                      _multiSelectedIds.clear();
                                     }),
                                     child: const Text('退出编辑'),
                                   ),
@@ -1162,6 +1268,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                               fingerTextColor: scheme.onPrimary,
                               selectedNoteId:
                                   _editMode ? _selectedNote?.id : null,
+                              multiSelectedIds:
+                                  _editMode ? _multiSelectedIds : null,
                               liftedNoteId:
                                   _floatingDrag ? _dragNote?.id : null,
                               fxNoteId: _fxNoteId,
@@ -1206,6 +1314,71 @@ class _PlayerScreenState extends State<PlayerScreen>
                               child: const Icon(Icons.add_rounded),
                             ),
                           ),
+                        if (_boxSelecting &&
+                            _boxStart != null &&
+                            _boxNow != null)
+                          Positioned.fromRect(
+                            rect: Rect.fromPoints(_boxStart!, _boxNow!),
+                            child: IgnorePointer(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: scheme.primary.withValues(alpha: 0.18),
+                                  border: Border.all(
+                                      color: scheme.primary, width: 1.5),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (!Platform.isAndroid &&
+                            _editMode &&
+                            _multiSelectedIds.isNotEmpty)
+                          Positioned(
+                            top: 8,
+                            left: 0,
+                            right: 0,
+                            child: Center(
+                              child: Material(
+                                elevation: 4,
+                                borderRadius: BorderRadius.circular(24),
+                                color: scheme.surfaceContainerHigh,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 2),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text('已选 ${_multiSelectedIds.length} 个',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelLarge),
+                                      TextButton(
+                                        key: const Key('batchTrackA'),
+                                        onPressed: () => _batchAssignTrack(0),
+                                        child: const Text('轨道A'),
+                                      ),
+                                      TextButton(
+                                        key: const Key('batchTrackB'),
+                                        onPressed: () => _batchAssignTrack(1),
+                                        child: const Text('轨道B'),
+                                      ),
+                                      TextButton(
+                                        key: const Key('batchDelete'),
+                                        onPressed: _batchDelete,
+                                        child: const Text('删除'),
+                                      ),
+                                      TextButton(
+                                        key: const Key('batchCancel'),
+                                        onPressed: () => setState(
+                                            () => _multiSelectedIds.clear()),
+                                        child: const Text('取消'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -1246,65 +1419,80 @@ class _PlayerScreenState extends State<PlayerScreen>
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final song = widget.song;
+    final dur = math.max(song.durationSeconds, 0.001);
+    final percent = settings.value.speedPercent;
+    final numStyle =
+        textTheme.bodyMedium!.copyWith(fontFeatures: kTabularFigures);
 
-    return AnimatedBuilder(
+    final exitBtn = IconButton(
+      key: const Key('exitButton'),
+      tooltip: '退出播放（返回）',
+      icon: const Icon(Icons.arrow_back_rounded),
+      onPressed: () => Navigator.of(context).maybePop(),
+    );
+    // 播放按钮只跟播放状态变（不是每帧重建）
+    final playBtn = ValueListenableBuilder<bool>(
+      valueListenable: _playingNotifier,
+      builder: (context, playing, _) => _PlayMorphButton(
+        playing: playing,
+        onPressed: () => _clock.isPlaying ? _clock.pause() : _clock.play(),
+      ),
+    );
+    final stopBtn = IconButton(
+      key: const Key('stopButton'),
+      tooltip: '停止',
+      icon: const Icon(Icons.stop_rounded),
+      onPressed: () {
+        _clock.pause();
+        _clock.seek(0);
+      },
+    );
+    // —— 下面 4 块是每帧随播放位置变化的：各自小范围 AnimatedBuilder，
+    //    顶栏其余按钮 / 滑杆 / 菜单不再每帧重建（手机端掉帧的主因之一）。
+    final timeText = AnimatedBuilder(
+      animation: _clock,
+      builder: (context, _) => Text(
+        '${_fmt(_clock.positionSeconds)} / ${_fmt(dur)}',
+        style: numStyle,
+      ),
+    );
+    final wavy = AnimatedBuilder(
       animation: _clock,
       builder: (context, _) {
         final pos = _clock.positionSeconds;
-        final dur = math.max(song.durationSeconds, 0.001);
-        final percent = settings.value.speedPercent;
-        final tick = song.tempoMap.secondsToTick(pos);
-        final baseBpm = song.tempoMap.bpmAtTick(tick);
-        final effBpm = baseBpm * percent / 100.0;
-        final progress = (pos / dur).clamp(0.0, 1.0);
-        final numStyle =
-            textTheme.bodyMedium!.copyWith(fontFeatures: kTabularFigures);
-
-        final exitBtn = IconButton(
-          key: const Key('exitButton'),
-          tooltip: '退出播放（返回）',
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.of(context).maybePop(),
-        );
-        final playBtn = _PlayMorphButton(
-          playing: _clock.isPlaying,
-          onPressed: () => _clock.isPlaying ? _clock.pause() : _clock.play(),
-        );
-        final stopBtn = IconButton(
-          key: const Key('stopButton'),
-          tooltip: '停止',
-          icon: const Icon(Icons.stop_rounded),
-          onPressed: () {
-            _clock.pause();
-            _clock.seek(0);
-          },
-        );
-        final timeText = Text('${_fmt(pos)} / ${_fmt(dur)}', style: numStyle);
-        final wavy = WavyProgressBar(
+        return WavyProgressBar(
           key: const Key('seekSlider'),
-          progress: progress,
+          progress: (pos / dur).clamp(0.0, 1.0),
           phase: pos * 5.0,
           bubbleText: _fmt(pos),
           onSeek: (f) => _clock.seek(f * dur),
           onSeekStart: _onSeekDragStart,
           onSeekEnd: _onSeekDragEnd,
         );
-        final slider = Slider(
-          key: const Key('percentSlider'),
-          value: percent.clamp(25.0, 200.0).toDouble(),
-          min: 25,
-          max: 200,
-          divisions: 35,
-          label: '${percent.round()}%',
-          onChanged: (x) {
-            settings.update(
-              settings.value.copyWith(
-                speedPercent: (x / 5).roundToDouble() * 5,
-              ),
-            );
-          },
+      },
+    );
+    final slider = Slider(
+      key: const Key('percentSlider'),
+      value: percent.clamp(25.0, 200.0).toDouble(),
+      min: 25,
+      max: 200,
+      divisions: 35,
+      label: '${percent.round()}%',
+      onChanged: (x) {
+        settings.update(
+          settings.value.copyWith(
+            speedPercent: (x / 5).roundToDouble() * 5,
+          ),
         );
-        final bpmBlock = Column(
+      },
+    );
+    final bpmBlock = AnimatedBuilder(
+      animation: _clock,
+      builder: (context, _) {
+        final tick = song.tempoMap.secondsToTick(_clock.positionSeconds);
+        final baseBpm = song.tempoMap.bpmAtTick(tick);
+        final effBpm = baseBpm * percent / 100.0;
+        return Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Text(
@@ -1323,160 +1511,161 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ],
         );
-        final sfBtn = IconButton(
-          key: const Key('soundFontButton'),
-          tooltip: '音色（SF2）',
-          icon: const Icon(Icons.library_music_rounded),
-          onPressed: () {
-            if (_clock.isPlaying) _clock.pause(); // 进音色选择先暂停
-            showSoundFontSheet(context, engine: _engine, settings: settings);
-          },
-        );
-        final settingsBtn = KeyedSubtree(
-          key: _settingsBtnKey,
-          child: IconButton(
-            key: const Key('settingsButton'),
-            tooltip: '设置',
-            icon: const Icon(Icons.tune_rounded),
-            onPressed: _openSettingsPage,
-          ),
-        );
-        final moreBtn = PopupMenuButton<String>(
-          key: const Key('moreMenuButton'),
-          tooltip: '更多（指法…）',
-          icon: const Icon(Icons.more_vert_rounded),
-          onSelected: (value) {
-            final cur = settings.value;
-            if (value == 'fingering') {
-              settings.update(cur.copyWith(showFingering: !cur.showFingering));
-            } else if (value == 'velocity_bright') {
-              settings.update(
-                  cur.copyWith(velocityMode: cur.velocityMode == 1 ? 0 : 1));
-            } else if (value == 'velocity_number') {
-              settings.update(
-                  cur.copyWith(velocityMode: cur.velocityMode == 2 ? 0 : 2));
-            } else if (value == 'adjust') {
-              setState(() {
-                _noteAdjustMode = !_noteAdjustMode;
-                if (_noteAdjustMode) _clock.pause();
-              });
-              if (_noteAdjustMode) _ensureFingersLoaded();
-            } else if (value == 'edit') {
-              setState(() {
-                _editMode = !_editMode;
-                if (_editMode) {
-                  _clock.pause();
-                } else {
-                  _selectedNote = null;
-                }
-              });
-            } else if (value == 'export') {
-              unawaited(_exportEditedMidiDialog());
-            }
-          },
-          itemBuilder: (context) => <PopupMenuEntry<String>>[
-            CheckedPopupMenuItem<String>(
-              value: 'fingering',
-              checked: settings.value.showFingering,
-              child: const Text('开启指法'),
-            ),
-            CheckedPopupMenuItem<String>(
-              value: 'velocity_bright',
-              checked: settings.value.velocityMode == 1,
-              child: const Text('力度显示：亮度'),
-            ),
-            CheckedPopupMenuItem<String>(
-              value: 'velocity_number',
-              checked: settings.value.velocityMode == 2,
-              child: const Text('力度显示：数字'),
-            ),
-            PopupMenuItem<String>(
-              value: 'adjust',
-              child: Text(_noteAdjustMode ? '退出指法调整' : '指法调整…'),
-            ),
-            PopupMenuItem<String>(
-              value: 'edit',
-              child: Text(_editMode ? '退出编辑模式' : '编辑模式…'),
-            ),
-            const PopupMenuDivider(),
-            const PopupMenuItem<String>(
-              value: 'export',
-              child: Text('导出编辑后的 MIDI…'),
-            ),
-          ],
-        );
-        final pending = _fingeringPending
-            ? const SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : null;
-
-        return LayoutBuilder(builder: (context, constraints) {
-          // 宽屏（桌面）：单行；窄屏（手机）：三行自适应。
-          if (constraints.maxWidth >= 700) {
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 12, 4),
-              child: Row(
-                children: [
-                  exitBtn,
-                  const SizedBox(width: 2),
-                  playBtn,
-                  stopBtn,
-                  const SizedBox(width: 4),
-                  timeText,
-                  if (pending != null) ...[
-                    const SizedBox(width: 8),
-                    pending,
-                  ],
-                  const SizedBox(width: 8),
-                  Expanded(child: wavy),
-                  const SizedBox(width: 8),
-                  SizedBox(width: 150, child: slider),
-                  bpmBlock,
-                  sfBtn,
-                  settingsBtn,
-                  moreBtn,
-                ],
-              ),
-            );
-          }
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(8, 2, 4, 2),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    exitBtn,
-                    const SizedBox(width: 2),
-                    playBtn,
-                    stopBtn,
-                    const SizedBox(width: 4),
-                    Expanded(child: timeText),
-                    if (pending != null) ...[
-                      const SizedBox(width: 8),
-                      pending,
-                    ],
-                    moreBtn,
-                  ],
-                ),
-                wavy,
-                Row(
-                  children: [
-                    Expanded(child: slider),
-                    bpmBlock,
-                    sfBtn,
-                    settingsBtn,
-                  ],
-                ),
-              ],
-            ),
-          );
-        });
       },
     );
+    final sfBtn = IconButton(
+      key: const Key('soundFontButton'),
+      tooltip: '音色（SF2）',
+      icon: const Icon(Icons.library_music_rounded),
+      onPressed: () {
+        if (_clock.isPlaying) _clock.pause(); // 进音色选择先暂停
+        showSoundFontSheet(context, engine: _engine, settings: settings);
+      },
+    );
+    final settingsBtn = KeyedSubtree(
+      key: _settingsBtnKey,
+      child: IconButton(
+        key: const Key('settingsButton'),
+        tooltip: '设置',
+        icon: const Icon(Icons.tune_rounded),
+        onPressed: _openSettingsPage,
+      ),
+    );
+    final moreBtn = PopupMenuButton<String>(
+      key: const Key('moreMenuButton'),
+      tooltip: '更多（指法…）',
+      icon: const Icon(Icons.more_vert_rounded),
+      onSelected: (value) {
+        final cur = settings.value;
+        if (value == 'fingering') {
+          settings.update(cur.copyWith(showFingering: !cur.showFingering));
+        } else if (value == 'velocity_bright') {
+          settings.update(
+              cur.copyWith(velocityMode: cur.velocityMode == 1 ? 0 : 1));
+        } else if (value == 'velocity_number') {
+          settings.update(
+              cur.copyWith(velocityMode: cur.velocityMode == 2 ? 0 : 2));
+        } else if (value == 'adjust') {
+          setState(() {
+            _noteAdjustMode = !_noteAdjustMode;
+            if (_noteAdjustMode) _clock.pause();
+          });
+          if (_noteAdjustMode) _ensureFingersLoaded();
+        } else if (value == 'edit') {
+          setState(() {
+            _editMode = !_editMode;
+            if (_editMode) {
+              _clock.pause();
+            } else {
+              _selectedNote = null;
+              _multiSelectedIds.clear();
+            }
+          });
+        } else if (value == 'export') {
+          unawaited(_exportEditedMidiDialog());
+        }
+      },
+      itemBuilder: (context) => <PopupMenuEntry<String>>[
+        CheckedPopupMenuItem<String>(
+          value: 'fingering',
+          checked: settings.value.showFingering,
+          child: const Text('开启指法'),
+        ),
+        CheckedPopupMenuItem<String>(
+          value: 'velocity_bright',
+          checked: settings.value.velocityMode == 1,
+          child: const Text('力度显示：亮度'),
+        ),
+        CheckedPopupMenuItem<String>(
+          value: 'velocity_number',
+          checked: settings.value.velocityMode == 2,
+          child: const Text('力度显示：数字'),
+        ),
+        PopupMenuItem<String>(
+          value: 'adjust',
+          child: Text(_noteAdjustMode ? '退出指法调整' : '指法调整…'),
+        ),
+        PopupMenuItem<String>(
+          value: 'edit',
+          child: Text(_editMode ? '退出编辑模式' : '编辑模式…'),
+        ),
+        const PopupMenuDivider(),
+        const PopupMenuItem<String>(
+          value: 'export',
+          child: Text('导出编辑后的 MIDI…'),
+        ),
+      ],
+    );
+    final pending = _fingeringPending
+        ? const SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : null;
+
+    return LayoutBuilder(builder: (context, constraints) {
+      // 宽屏（桌面）：单行；窄屏（手机）：三行自适应。
+      if (constraints.maxWidth >= 700) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 12, 4),
+          child: Row(
+            children: [
+              exitBtn,
+              const SizedBox(width: 2),
+              playBtn,
+              stopBtn,
+              const SizedBox(width: 4),
+              timeText,
+              if (pending != null) ...[
+                const SizedBox(width: 8),
+                pending,
+              ],
+              const SizedBox(width: 8),
+              Expanded(child: wavy),
+              const SizedBox(width: 8),
+              SizedBox(width: 150, child: slider),
+              bpmBlock,
+              sfBtn,
+              settingsBtn,
+              moreBtn,
+            ],
+          ),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(8, 2, 4, 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                exitBtn,
+                const SizedBox(width: 2),
+                playBtn,
+                stopBtn,
+                const SizedBox(width: 4),
+                Expanded(child: timeText),
+                if (pending != null) ...[
+                  const SizedBox(width: 8),
+                  pending,
+                ],
+                moreBtn,
+              ],
+            ),
+            wavy,
+            Row(
+              children: [
+                Expanded(child: slider),
+                bpmBlock,
+                sfBtn,
+                settingsBtn,
+              ],
+            ),
+          ],
+        ),
+      );
+    });
   }
 }
 
