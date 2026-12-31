@@ -56,6 +56,10 @@ typedef _GetIntNative = Int32 Function();
 typedef _GetIntDart = int Function();
 typedef _PreviewNoteNative = Void Function(Int32 key, Int32 vel);
 typedef _PreviewNoteDart = void Function(int key, int vel);
+typedef _LiveNoteOnNative = Void Function(Int32 key, Int32 vel);
+typedef _LiveNoteOnDart = void Function(int key, int vel);
+typedef _LiveNoteOffNative = Void Function(Int32 key);
+typedef _LiveNoteOffDart = void Function(int key);
 
 /// midi_waterfall_native.dll 的 FFI 封装。
 ///
@@ -91,6 +95,10 @@ class NativeAudioEngine {
         _lib.lookupFunction<_GetIntNative, _GetIntDart>('mw_get_sample_rate');
     _previewNote = _lib.lookupFunction<_PreviewNoteNative, _PreviewNoteDart>(
         'mw_preview_note');
+    _liveNoteOn = _lib
+        .lookupFunction<_LiveNoteOnNative, _LiveNoteOnDart>('mw_live_note_on');
+    _liveNoteOff = _lib.lookupFunction<_LiveNoteOffNative, _LiveNoteOffDart>(
+        'mw_live_note_off');
   }
 
   final DynamicLibrary _lib;
@@ -115,6 +123,8 @@ class NativeAudioEngine {
   late final _GetIntDart _isPlayingFn;
   late final _GetIntDart _getSampleRate;
   late final _PreviewNoteDart _previewNote;
+  late final _LiveNoteOnDart _liveNoteOn;
+  late final _LiveNoteOffDart _liveNoteOff;
 
   /// 从 exe 同目录加载 native DLL；失败返回 null（调用方回退到模拟时钟）。
   static NativeAudioEngine? tryOpen() {
@@ -248,6 +258,20 @@ class NativeAudioEngine {
   void previewNote(int key, {int velocity = 100}) {
     try {
       _previewNote(key, velocity);
+    } catch (_) {}
+  }
+
+  /// 电钢琴实时弹奏：按下（暂停时也会出声）。
+  void liveNoteOn(int key, {int velocity = 100}) {
+    try {
+      _liveNoteOn(key, velocity);
+    } catch (_) {}
+  }
+
+  /// 电钢琴实时弹奏：松开。
+  void liveNoteOff(int key) {
+    try {
+      _liveNoteOff(key);
     } catch (_) {}
   }
 

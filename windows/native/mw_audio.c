@@ -77,6 +77,9 @@ static void mw_seek_locked(double seconds);
 static void mw_limiter_reset(void);
 static void mw_limiter_process(float* out, int frames);
 
+/* 电钢琴实时弹奏（live note）：暂停状态下的发声开关 */
+static int g_live_active = 0;
+
 static void mw_lock(void) {
     if (g.mutex_ready) ma_mutex_lock(&g.mutex);
 }
@@ -166,6 +169,7 @@ static void mw_seek_locked(double seconds) {
     if (g.font) tsf_reset(g.font);
     memset(g.voices, 0, sizeof(g.voices));
     mw_limiter_reset();
+    g_live_active = 0;
 
     /* 重放该位置上正在发声的音符（按事件顺序模拟 on/off 状态）。 */
     int active[128];
@@ -233,6 +237,13 @@ static void mw_limiter_process(float* out, int frames) {
     }
 }
 
+static int mw_any_placeholder_voice(void) {
+    for (int i = 0; i < MW_PLACEHOLDER_VOICES; i++) {
+        if (g.voices[i].active) return 1;
+    }
+    return 0;
+}
+
 static void mw_data_callback(ma_device* device, void* output, const void* input, ma_uint32 frame_count) {
     (void)device;
     (void)input;
@@ -240,12 +251,12 @@ static void mw_data_callback(ma_device* device, void* output, const void* input,
 
     mw_lock();
     if (!g.playing) {
-        if (g.preview_frames_left <= 0) {
+        if (g.preview_frames_left <= 0 && !g_live_active) {
             memset(out, 0, (size_t)frame_count * 2 * sizeof(float));
             mw_unlock();
             return;
         }
-        /* 预览音（暂停状态下单击/放下音符发声）—— 不推进播放位置 */
+        /* 暂停状态下的发声：编辑预览音 / 电钢琴实时弹奏（live note）—— 不推进播放位置 */
         if (g.font) {
             tsf_render_float(g.font, out, (int)frame_count, 0);
         } else {
@@ -253,8 +264,16 @@ static void mw_data_callback(ma_device* device, void* output, const void* input,
             mw_render_placeholder_locked(out, frame_count);
         }
         mw_limiter_process(out, (int)frame_count);
-        g.preview_frames_left -= (int)frame_count;
-        if (g.preview_frames_left <= 0) mw_note_off_locked(g.preview_key);
+        if (g.preview_frames_left > 0) {
+            g.preview_frames_left -= (int)frame_count;
+            if (g.preview_frames_left <= 0) mw_note_off_locked(g.preview_key);
+        }
+        /* 实时弹奏：等最后一个声部（含 release 尾巴）结束再停止渲染 */
+        if (g_live_active && g.preview_frames_left <= 0) {
+            int any = g.font ? (tsf_active_voice_count(g.font) > 0)
+                             : mw_any_placeholder_voice();
+            if (!any) g_live_active = 0;
+        }
         mw_unlock();
         return;
     }
@@ -505,16 +524,46 @@ MW_EXPORT void mw_preview_note(int key, int vel) {
     mw_unlock();
 }
 
+/* ---------------- 电钢琴实时弹奏（live note） ---------------- */
+
+MW_EXPORT void mw_live_note_on(int key, int vel) {
+    if (key < 0 || key > 127) return;
+    mw_lock();
+    if (!g.playing && !g_live_active) {
+        /* 进入"电钢实时弹奏"渲染：清掉 seek 残留的歌曲声部，别把暂停中的曲子带响 */
+        if (g.font) tsf_reset(g.font);
+        memset(g.voices, 0, sizeof(g.voices));
+        mw_limiter_reset();
+        g_live_active = 1;
+    }
+    mw_note_on_locked(key, vel <= 0 ? 1 : vel);
+    mw_unlock();
+}
+
+MW_EXPORT void mw_live_note_off(int key) {
+    if (key < 0 || key > 127) return;
+    mw_lock();
+    mw_note_off_locked(key);
+    mw_unlock();
+}
+
 MW_EXPORT void mw_play(void) {
     mw_lock();
     if (g.duration > 0 && g.position >= g.duration - 1e-9) mw_seek_locked(0.0);
     g.playing = 1;
+    /* 暂停时声部被清掉了 → 用 seek 重建当前位置正在发声的音符（含延音踏板） */
+    mw_seek_locked(g.position);
     mw_unlock();
 }
 
 MW_EXPORT void mw_pause(void) {
     mw_lock();
     g.playing = 0;
+    /* 立刻静音：清掉所有声部；恢复播放时 mw_play 会重建当前位置的声部 */
+    if (g.font) tsf_reset(g.font);
+    memset(g.voices, 0, sizeof(g.voices));
+    g_live_active = 0;
+    mw_limiter_reset();
     mw_unlock();
 }
 

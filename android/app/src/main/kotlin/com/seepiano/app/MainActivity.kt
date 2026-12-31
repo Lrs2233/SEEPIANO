@@ -2,12 +2,19 @@ package com.seepiano.app
 
 import android.Manifest
 import android.app.Activity
+import android.media.midi.MidiDevice
+import android.media.midi.MidiDeviceInfo
+import android.media.midi.MidiManager
+import android.media.midi.MidiOutputPort
+import android.media.midi.MidiReceiver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.WindowManager
@@ -59,6 +66,18 @@ class MainActivity : FlutterActivity() {
     private val notificationRequestCode = 4713
     private var pendingPermissionResult: MethodChannel.Result? = null
 
+    // ---- 电钢琴 MIDI 输入（android.media.midi）----
+    private var midiDevice: MidiDevice? = null
+    private var midiOutputPort: MidiOutputPort? = null
+    private var midiReceiver: MidiReceiver? = null
+    private val midiEvents = ArrayList<Map<String, Any>>()
+    private val midiLock = Any()
+    private var midiStatus = 0
+    private var midiData1 = 0
+    private var midiData2 = 0
+    private var midiDataCount = 0
+    private var midiExpected = 2
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "midi_waterfall/android")
@@ -99,6 +118,13 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "midiInList" -> result.success(midiDeviceList())
+                "midiInOpen" -> openMidiDevice((call.arguments as? Number)?.toInt() ?: -1, result)
+                "midiInClose" -> {
+                    closeMidiDevice()
+                    result.success(null)
+                }
+                "midiInPoll" -> result.success(midiDrainEvents())
                 else -> result.notImplemented()
             }
         }
@@ -271,6 +297,148 @@ class MainActivity : FlutterActivity() {
             startForegroundService(i)
         } else {
             startService(i)
+        }
+    }
+
+    // ---------------- 电钢琴 MIDI 输入（android.media.midi） ----------------
+
+    private fun midiDeviceList(): List<Map<String, Any>> {
+        val out = ArrayList<Map<String, Any>>()
+        try {
+            val mm = getSystemService(MidiManager::class.java) ?: return out
+            for (info in mm.devices) {
+                val name = info.properties?.getString(MidiDeviceInfo.PROPERTY_NAME)
+                    ?: "MIDI 设备"
+                out.add(mapOf("id" to info.id, "name" to name))
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    private fun closeMidiDevice() {
+        try {
+            val r = midiReceiver
+            val p = midiOutputPort
+            if (r != null && p != null) p.disconnect(r)
+        } catch (_: Exception) {
+        }
+        try { midiOutputPort?.close() } catch (_: Exception) {}
+        try { midiDevice?.close() } catch (_: Exception) {}
+        midiOutputPort = null
+        midiDevice = null
+        midiReceiver = null
+        synchronized(midiLock) { midiEvents.clear() }
+        midiStatus = 0
+        midiDataCount = 0
+    }
+
+    private fun openMidiDevice(id: Int, result: MethodChannel.Result) {
+        try {
+            val mm = getSystemService(MidiManager::class.java)
+            if (mm == null) {
+                result.success(false)
+                return
+            }
+            val info = mm.devices.firstOrNull { it.id == id }
+            if (info == null) {
+                result.success(false)
+                return
+            }
+            closeMidiDevice()
+            mm.openDevice(info, object : MidiManager.OnDeviceOpenedListener {
+                override fun onDeviceOpened(device: MidiDevice?) {
+                    if (device == null) {
+                        result.success(false)
+                        return
+                    }
+                    try {
+                        // 要收键盘的数据：开设备的 OUTPUT 端口（方向是相对设备而言）
+                        var opened: MidiOutputPort? = null
+                        for (p in device.info.ports) {
+                            if (p.type == MidiDeviceInfo.PortInfo.TYPE_OUTPUT) {
+                                opened = device.openOutputPort(p.portNumber)
+                                if (opened != null) break
+                            }
+                        }
+                        if (opened == null) {
+                            device.close()
+                            result.success(false)
+                            return
+                        }
+                        val recv = object : MidiReceiver() {
+                            override fun onSend(data: ByteArray, offset: Int, count: Int, timestamp: Long) {
+                                midiFeed(data, offset, count)
+                            }
+                        }
+                        opened.connect(recv)
+                        midiDevice = device
+                        midiOutputPort = opened
+                        midiReceiver = recv
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
+                    }
+                }
+            }, Handler(Looper.getMainLooper()))
+        } catch (e: Exception) {
+            result.success(false)
+        }
+    }
+
+    /** 解析 MIDI 字节流（含 running status），只保留 note on/off 与 CC64。 */
+    private fun midiFeed(data: ByteArray, offset: Int, count: Int) {
+        synchronized(midiLock) {
+            var i = offset
+            val end = offset + count
+            while (i < end) {
+                val b = data[i].toInt() and 0xFF
+                i++
+                if (b >= 0xF8) continue
+                if (b >= 0x80) {
+                    if (b == 0xF0 || b == 0xF7) {
+                        midiStatus = 0
+                        continue
+                    }
+                    if (b >= 0xF0) continue
+                    midiStatus = b
+                    midiDataCount = 0
+                    val hi = b and 0xF0
+                    midiExpected = if (hi == 0xC0 || hi == 0xD0) 1 else 2
+                    continue
+                }
+                if (midiStatus == 0) continue
+                if (midiDataCount == 0) midiData1 = b else midiData2 = b
+                midiDataCount++
+                if (midiDataCount >= midiExpected) {
+                    val d2 = if (midiExpected >= 2) midiData2 else 0
+                    val kind = midiStatus and 0xF0
+                    val ch = midiStatus and 0x0F
+                    var type = -1
+                    if (kind == 0x90 && d2 > 0) type = 1
+                    else if (kind == 0x80 || kind == 0x90) type = 0
+                    else if (kind == 0xB0 && midiData1 == 64) type = 2
+                    if (type >= 0 && midiEvents.size < 8192) {
+                        midiEvents.add(
+                            mapOf(
+                                "type" to type,
+                                "key" to midiData1,
+                                "velocity" to d2,
+                                "channel" to ch
+                            )
+                        )
+                    }
+                    midiDataCount = 0
+                }
+            }
+        }
+    }
+
+    private fun midiDrainEvents(): List<Map<String, Any>> {
+        synchronized(midiLock) {
+            val copy = ArrayList(midiEvents)
+            midiEvents.clear()
+            return copy
         }
     }
 }

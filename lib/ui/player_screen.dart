@@ -18,10 +18,14 @@ import '../core/hand_assign/fingering_isolate.dart';
 import '../core/hand_assign/hand_assigner.dart';
 import '../core/hand_assign/hands_sidecar.dart';
 import '../core/midi/midi_export.dart';
+import '../core/midi/midi_input.dart';
+import '../core/midi/smf_types.dart';
+import '../core/midi/smf_writer.dart';
 import '../render/transport_clock.dart';
 import '../render/note_hit_test.dart';
 import '../render/waterfall_config.dart';
 import '../render/layout_strategy.dart';
+import '../render/recording_painter.dart';
 import '../render/waterfall_painter.dart';
 import '../render/wavy_progress_bar.dart';
 import 'android_files.dart';
@@ -63,6 +67,18 @@ class _PlayerScreenState extends State<PlayerScreen>
   Size _boxSize = Size.zero;
   WaterfallConfig? _boxConfig;
   final Set<int> _multiSelectedIds = <int>{};
+
+  // —— 电钢琴 MIDI 输入 / 录制 ——
+  String? _midiDeviceName;
+  Timer? _midiPollTimer;
+  bool _midiPollBusy = false;
+  final Set<int> _midiPressedKeys = <int>{};
+  bool _recording = false;
+  DateTime? _recStart;
+  final List<RecordingNote> _recNotes = <RecordingNote>[];
+  final Map<int, RecordingNote> _recActive = <int, RecordingNote>{};
+  final ValueNotifier<double> _recElapsedMs = ValueNotifier<double>(0);
+  Timer? _recTimer;
   int _dragOrigTickOn = 0;
   int _dragOrigTickOff = 0;
   int _dragOrigKey = 0;
@@ -310,6 +326,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       _serviceRunning = false;
       unawaited(AndroidFileChannel.stopPlaybackService());
     }
+    _midiPollTimer?.cancel();
+    _recTimer?.cancel();
+    unawaited(MidiInput.close());
+    _recElapsedMs.dispose();
     _doc.removeListener(_onDocChanged);
     SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
     _fillImage?.dispose();
@@ -1264,6 +1284,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                               positionProvider: () => _clock.positionSeconds,
                               showFingering: v.showFingering,
                               velocityMode: v.velocityMode,
+                              inputPressedKeys: _midiPressedKeys,
                               fingerBadgeColor: scheme.primary,
                               fingerTextColor: scheme.onPrimary,
                               selectedNoteId:
@@ -1312,6 +1333,19 @@ class _PlayerScreenState extends State<PlayerScreen>
                               tooltip: '添加音符',
                               onPressed: _addInitialNote,
                               child: const Icon(Icons.add_rounded),
+                            ),
+                          ),
+                        if (_recording)
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: CustomPaint(
+                                painter: RecordingPainter(
+                                  notes: _recNotes,
+                                  elapsedMs: _recElapsedMs,
+                                  config: config,
+                                  color: scheme.primary,
+                                ),
+                              ),
                             ),
                           ),
                         if (_boxSelecting &&
@@ -1415,6 +1449,277 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   /// 顶部控制区（全部控件在最上方；下面整块留给瀑布流）。
+  // ---------------- 电钢琴 MIDI 输入 / 录制 ----------------
+
+  Future<void> _showMidiConnectDialog() async {
+    if (!MidiInput.supported) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('当前平台不支持 MIDI 输入')));
+      return;
+    }
+    List<MidiInputDevice> devices = const <MidiInputDevice>[];
+    try {
+      devices = await MidiInput.listDevices();
+    } catch (_) {}
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('电钢琴（MIDI 输入）'),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_midiDeviceName != null)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.piano_rounded),
+                  title: Text('已连接：$_midiDeviceName'),
+                  trailing: TextButton(
+                    onPressed: () => Navigator.of(ctx).pop('disconnect'),
+                    child: const Text('断开'),
+                  ),
+                ),
+              if (devices.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                      '没有找到 MIDI 输入设备。\n请用 USB 线连接电钢琴，并确认电钢琴的 MIDI/USB 输出已开启。'),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final d in devices)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(d.name),
+                          subtitle: Text('#${d.id}'),
+                          onTap: () => Navigator.of(ctx).pop('open:${d.id}'),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+    if (action == null || !mounted) return;
+    if (action == 'disconnect') {
+      await _disconnectMidi();
+      return;
+    }
+    if (action.startsWith('open:')) {
+      final id = int.tryParse(action.substring(5));
+      if (id == null) return;
+      final ok = await MidiInput.open(id);
+      if (!mounted) return;
+      if (ok) {
+        String name = 'MIDI 设备';
+        for (final d in devices) {
+          if (d.id == id) name = d.name;
+        }
+        setState(() => _midiDeviceName = name);
+        _startMidiPolling();
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('已连接：$name')));
+      } else {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('连接 MIDI 设备失败')));
+      }
+    }
+  }
+
+  void _startMidiPolling() {
+    _midiPollTimer?.cancel();
+    _midiPollTimer = Timer.periodic(
+        const Duration(milliseconds: 15), (_) => unawaited(_pollMidi()));
+  }
+
+  Future<void> _pollMidi() async {
+    if (_midiPollBusy) return;
+    _midiPollBusy = true;
+    try {
+      final events = await MidiInput.poll();
+      if (events.isEmpty || !mounted) return;
+      _handleMidiEvents(events);
+    } finally {
+      _midiPollBusy = false;
+    }
+  }
+
+  void _handleMidiEvents(List<MidiInputEvent> events) {
+    final engine = _engine;
+    var changed = false;
+    for (final e in events) {
+      if (e.type == 1) {
+        engine?.liveNoteOn(e.key, velocity: e.velocity);
+        _midiPressedKeys.add(e.key);
+        changed = true;
+      } else if (e.type == 0) {
+        engine?.liveNoteOff(e.key);
+        _midiPressedKeys.remove(e.key);
+        changed = true;
+      }
+      if (_recording) _recordMidiEvent(e);
+    }
+    if (changed && mounted) setState(() {});
+  }
+
+  Future<void> _disconnectMidi() async {
+    _midiPollTimer?.cancel();
+    _midiPollTimer = null;
+    await MidiInput.close();
+    if (!mounted) return;
+    for (final k in _midiPressedKeys.toList()) {
+      _engine?.liveNoteOff(k);
+    }
+    setState(() {
+      _midiDeviceName = null;
+      _midiPressedKeys.clear();
+    });
+  }
+
+  void _recordMidiEvent(MidiInputEvent e) {
+    final start = _recStart;
+    if (start == null) return;
+    final ms = DateTime.now().difference(start).inMicroseconds / 1000.0;
+    if (e.type == 1) {
+      final prev = _recActive[e.key];
+      if (prev != null) prev.endMs = ms; // 同一键重按：先结束前一个
+      final n = RecordingNote(key: e.key, startMs: ms, velocity: e.velocity);
+      _recNotes.add(n);
+      _recActive[e.key] = n;
+    } else if (e.type == 0) {
+      final n = _recActive.remove(e.key);
+      if (n != null) n.endMs = ms;
+    }
+  }
+
+  void _toggleRecording() {
+    if (_recording) {
+      unawaited(_stopRecording());
+      return;
+    }
+    if (_midiDeviceName == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请先连接电钢琴（⋮ → 连接电钢琴…）')));
+      return;
+    }
+    if (_clock.isPlaying) _clock.pause();
+    setState(() {
+      _recording = true;
+      _recStart = DateTime.now();
+      _recNotes.clear();
+      _recActive.clear();
+      _recElapsedMs.value = 0;
+    });
+    _recTimer?.cancel();
+    _recTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final s = _recStart;
+      if (s == null) return;
+      _recElapsedMs.value =
+          DateTime.now().difference(s).inMicroseconds / 1000.0;
+    });
+  }
+
+  Future<void> _stopRecording() async {
+    _recTimer?.cancel();
+    _recTimer = null;
+    final start = _recStart;
+    if (start == null) return;
+    final endMs = DateTime.now().difference(start).inMicroseconds / 1000.0;
+    for (final n in _recActive.values) {
+      n.endMs ??= endMs;
+    }
+    _recActive.clear();
+    setState(() => _recording = false);
+    if (_recNotes.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('没有录到任何音符')));
+      return;
+    }
+    try {
+      final path = await _writeRecordedMidi(endMs);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('已保存录制 MIDI：$path')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('保存失败：$e')));
+    }
+  }
+
+  Future<String> _writeRecordedMidi(double endMs) async {
+    const ppq = 480;
+    // 120 BPM：1 秒 = 2 拍 = 960 tick
+    const ticksPerMs = 960.0 / 1000.0;
+    final events = <MidiEvent>[];
+    // 速度 meta：500000 us/quarter = 120 BPM
+    events.add(MidiEvent(
+        tick: 0,
+        kind: MidiEventKind.meta,
+        metaType: 0x51,
+        metaData: const <int>[0x07, 0xA1, 0x20]));
+    for (final n in _recNotes) {
+      final t0 = (n.startMs * ticksPerMs).round();
+      var t1 = ((n.endMs ?? endMs) * ticksPerMs).round();
+      if (t1 <= t0) t1 = t0 + 1;
+      events.add(MidiEvent(
+          tick: t0,
+          kind: MidiEventKind.noteOn,
+          channel: 0,
+          note: n.key,
+          velocity: n.velocity));
+      events.add(MidiEvent(
+          tick: t1, kind: MidiEventKind.noteOff, channel: 0, note: n.key));
+    }
+    events.sort((a, b) => a.tick.compareTo(b.tick));
+    events.add(MidiEvent(
+        tick: (endMs * ticksPerMs).round() + 1,
+        kind: MidiEventKind.meta,
+        metaType: 0x2F,
+        metaData: const <int>[]));
+    final file = MidiFile(
+        format: 0, ppq: ppq, tracks: <MidiTrack>[MidiTrack(events: events)]);
+    final bytes = encodeMidiFile(file);
+
+    String dir;
+    if (Platform.isAndroid) {
+      final base = await AndroidFileChannel.filesDir();
+      dir = '${base ?? Directory.systemTemp.path}/recordings';
+    } else {
+      final home = Platform.environment['USERPROFILE'] ??
+          Platform.environment['HOME'] ??
+          '';
+      dir = home.isEmpty
+          ? '${Directory.current.path}/recordings'
+          : '$home${Platform.pathSeparator}Documents${Platform.pathSeparator}SEEPIANO';
+    }
+    await Directory(dir).create(recursive: true);
+    final t = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final name =
+        'seepiano_${t.year}${two(t.month)}${two(t.day)}_${two(t.hour)}${two(t.minute)}${two(t.second)}.mid';
+    final path = '$dir${Platform.pathSeparator}$name';
+    await File(path).writeAsBytes(bytes);
+    return path;
+  }
+
   Widget _buildTopBar(BuildContext context, SettingsController settings) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -1545,6 +1850,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         } else if (value == 'velocity_number') {
           settings.update(
               cur.copyWith(velocityMode: cur.velocityMode == 2 ? 0 : 2));
+        } else if (value == 'midi') {
+          unawaited(_showMidiConnectDialog());
+        } else if (value == 'record') {
+          _toggleRecording();
         } else if (value == 'adjust') {
           setState(() {
             _noteAdjustMode = !_noteAdjustMode;
@@ -1580,6 +1889,15 @@ class _PlayerScreenState extends State<PlayerScreen>
           value: 'velocity_number',
           checked: settings.value.velocityMode == 2,
           child: const Text('力度显示：数字'),
+        ),
+        PopupMenuItem<String>(
+          value: 'midi',
+          child:
+              Text(_midiDeviceName == null ? '连接电钢琴…' : '电钢琴：$_midiDeviceName'),
+        ),
+        PopupMenuItem<String>(
+          value: 'record',
+          child: Text(_recording ? '停止录制并保存 MIDI' : '录制 MIDI（电钢琴）'),
         ),
         PopupMenuItem<String>(
           value: 'adjust',

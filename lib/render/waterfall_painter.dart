@@ -40,6 +40,7 @@ class WaterfallPainter extends CustomPainter {
     this.selectedNoteId,
     this.liftedNoteId,
     this.multiSelectedIds,
+    this.inputPressedKeys,
     this.fxNoteId,
     this.fxFromColor,
     this.fxProgress = 1.0,
@@ -73,6 +74,9 @@ class WaterfallPainter extends CustomPainter {
 
   /// 框选多选的音符 id 集合（桌面编辑模式批量编辑）。
   final Set<int>? multiSelectedIds;
+
+  /// 电钢琴正在按下的键（外部 MIDI 输入）——键盘高亮用。
+  final Set<int>? inputPressedKeys;
 
   /// 编辑过渡效果：染色（fxFromColor → 当前色，fxProgress 0..1）/ 删除（缩小）
   final int? fxNoteId;
@@ -120,6 +124,14 @@ class WaterfallPainter extends CustomPainter {
     for (final n in visible) {
       if (n.tickOn <= nowTick && nowTick < song.soundingEndTick(n)) {
         pressedColors[n.key] = _noteColor(n);
+      }
+    }
+    final ext = inputPressedKeys;
+    if (ext != null) {
+      for (final k in ext) {
+        pressedColors[k] = defaultNoteColors.isNotEmpty
+            ? defaultNoteColors[0]
+            : const Color(0xFF6750A4);
       }
     }
     paintKeyboard(canvas, size, config, pressedColors);
@@ -419,6 +431,7 @@ class WaterfallPainter extends CustomPainter {
       oldDelegate.fxFromColor != fxFromColor ||
       oldDelegate.editMode != editMode ||
       !setEquals(oldDelegate.multiSelectedIds, multiSelectedIds) ||
+      !setEquals(oldDelegate.inputPressedKeys, inputPressedKeys) ||
       oldDelegate.showResizeHandle != showResizeHandle ||
       oldDelegate.appearance != appearance ||
       oldDelegate.fillImage != fillImage ||
