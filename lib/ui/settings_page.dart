@@ -23,223 +23,231 @@ class SettingsPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-        children: [
-          Text('配色方案', style: text.titleMedium),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 14,
-            runSpacing: 14,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
             children: [
-              for (var i = 0; i < kPaletteSeeds.length; i++)
-                _PaletteSwatch(
-                  index: i,
-                  selected: v.seedIndex == i,
-                  onTap: () => controller
-                      .update(v.copyWith(seedIndex: i, seedChosen: true)),
+              Text('配色方案', style: text.titleMedium),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 14,
+                runSpacing: 14,
+                children: [
+                  for (var i = 0; i < kPaletteSeeds.length; i++)
+                    _PaletteSwatch(
+                      index: i,
+                      selected: v.seedIndex == i,
+                      onTap: () => controller
+                          .update(v.copyWith(seedIndex: i, seedChosen: true)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 28),
+              Text('主题模式', style: text.titleMedium),
+              const SizedBox(height: 10),
+              SegmentedButton<int>(
+                showSelectedIcon: false,
+                segments: const <ButtonSegment<int>>[
+                  ButtonSegment<int>(
+                    value: 0,
+                    label: Text('跟随系统'),
+                    icon: Icon(Icons.brightness_auto_rounded),
+                  ),
+                  ButtonSegment<int>(
+                    value: 1,
+                    label: Text('浅色'),
+                    icon: Icon(Icons.light_mode_rounded),
+                  ),
+                  ButtonSegment<int>(
+                    value: 2,
+                    label: Text('深色'),
+                    icon: Icon(Icons.dark_mode_rounded),
+                  ),
+                ],
+                selected: <int>{v.themeModeIndex},
+                onSelectionChanged: (s) =>
+                    controller.update(v.copyWith(themeModeIndex: s.first)),
+              ),
+              const SizedBox(height: 28),
+              Row(
+                children: [
+                  Expanded(child: Text('下落速度', style: text.titleMedium)),
+                  Text(
+                    '${v.pixelsPerSecond.round()} px/s',
+                    style: text.bodyMedium
+                        ?.copyWith(fontFeatures: kTabularFigures),
+                  ),
+                ],
+              ),
+              Slider(
+                key: const Key('speedSlider'),
+                value: v.pixelsPerSecond.clamp(50.0, 400.0).toDouble(),
+                min: 50,
+                max: 400,
+                divisions: 35,
+                onChanged: (x) => controller.update(
+                  v.copyWith(pixelsPerSecond: (x / 10).roundToDouble() * 10),
                 ),
-            ],
-          ),
-          const SizedBox(height: 28),
-          Text('主题模式', style: text.titleMedium),
-          const SizedBox(height: 10),
-          SegmentedButton<int>(
-            showSelectedIcon: false,
-            segments: const <ButtonSegment<int>>[
-              ButtonSegment<int>(
-                value: 0,
-                label: Text('跟随系统'),
-                icon: Icon(Icons.brightness_auto_rounded),
               ),
-              ButtonSegment<int>(
-                value: 1,
-                label: Text('浅色'),
-                icon: Icon(Icons.light_mode_rounded),
+              const SizedBox(height: 28),
+              Text('音符外观', style: text.titleMedium),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('光晕特效'),
+                value: v.appearance.glow,
+                onChanged: (x) => controller.update(
+                  v.copyWith(appearance: v.appearance.copyWith(glow: x)),
+                ),
               ),
-              ButtonSegment<int>(
-                value: 2,
-                label: Text('深色'),
-                icon: Icon(Icons.dark_mode_rounded),
-              ),
-            ],
-            selected: <int>{v.themeModeIndex},
-            onSelectionChanged: (s) =>
-                controller.update(v.copyWith(themeModeIndex: s.first)),
-          ),
-          const SizedBox(height: 28),
-          Row(
-            children: [
-              Expanded(child: Text('下落速度', style: text.titleMedium)),
-              Text(
-                '${v.pixelsPerSecond.round()} px/s',
-                style: text.bodyMedium?.copyWith(fontFeatures: kTabularFigures),
-              ),
-            ],
-          ),
-          Slider(
-            key: const Key('speedSlider'),
-            value: v.pixelsPerSecond.clamp(50.0, 400.0).toDouble(),
-            min: 50,
-            max: 400,
-            divisions: 35,
-            onChanged: (x) => controller.update(
-              v.copyWith(pixelsPerSecond: (x / 10).roundToDouble() * 10),
-            ),
-          ),
-          const SizedBox(height: 28),
-          Text('音符外观', style: text.titleMedium),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('光晕特效'),
-            value: v.appearance.glow,
-            onChanged: (x) => controller.update(
-              v.copyWith(appearance: v.appearance.copyWith(glow: x)),
-            ),
-          ),
-          Row(
-            children: [
-              Text('光晕强度', style: text.bodyMedium),
-              Expanded(
-                child: Slider(
-                  key: const Key('glowStrengthSlider'),
-                  value: v.appearance.glowStrength.clamp(0.5, 3.0).toDouble(),
-                  min: 0.5,
-                  max: 3.0,
-                  divisions: 25,
-                  label: '${v.appearance.glowStrength.toStringAsFixed(2)}×',
-                  onChanged: (x) => controller.update(
-                    v.copyWith(
-                      appearance: v.appearance
-                          .copyWith(glowStrength: (x * 20).round() / 20),
+              Row(
+                children: [
+                  Text('光晕强度', style: text.bodyMedium),
+                  Expanded(
+                    child: Slider(
+                      key: const Key('glowStrengthSlider'),
+                      value:
+                          v.appearance.glowStrength.clamp(0.5, 3.0).toDouble(),
+                      min: 0.5,
+                      max: 3.0,
+                      divisions: 25,
+                      label: '${v.appearance.glowStrength.toStringAsFixed(2)}×',
+                      onChanged: (x) => controller.update(
+                        v.copyWith(
+                          appearance: v.appearance
+                              .copyWith(glowStrength: (x * 20).round() / 20),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-              SizedBox(
-                width: 46,
-                child: Text(
-                  '${v.appearance.glowStrength.toStringAsFixed(2)}×',
-                  textAlign: TextAlign.right,
-                  style: text.bodySmall,
-                ),
-              ),
-            ],
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('性能不足自动降级特效'),
-            value: v.appearance.autoDegrade,
-            onChanged: (x) => controller.update(
-              v.copyWith(appearance: v.appearance.copyWith(autoDegrade: x)),
-            ),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  v.appearance.imagePath.isEmpty
-                      ? '音符块图片填充：未设置'
-                      : '音符块图片填充：${v.appearance.imagePath.split(Platform.pathSeparator).last}',
-                  style: text.bodyMedium,
-                ),
-              ),
-              TextButton(
-                key: const Key('pickFillImageButton'),
-                onPressed: () => _pickFillImage(context, controller),
-                child: const Text('选择图片…'),
-              ),
-              if (v.appearance.imagePath.isNotEmpty)
-                TextButton(
-                  onPressed: () => controller.update(
-                    v.copyWith(
-                      appearance: v.appearance.copyWith(imagePath: ''),
+                  SizedBox(
+                    width: 46,
+                    child: Text(
+                      '${v.appearance.glowStrength.toStringAsFixed(2)}×',
+                      textAlign: TextAlign.right,
+                      style: text.bodySmall,
                     ),
                   ),
-                  child: const Text('清除'),
-                ),
-            ],
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '配色规则（按手 / 轨道 / 音高范围，先匹配先生效）',
-                  style: text.bodyMedium,
+                ],
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('性能不足自动降级特效'),
+                value: v.appearance.autoDegrade,
+                onChanged: (x) => controller.update(
+                  v.copyWith(appearance: v.appearance.copyWith(autoDegrade: x)),
                 ),
               ),
-              TextButton(
-                key: const Key('addRuleButton'),
-                onPressed: () => _addRule(context, controller),
-                child: const Text('添加规则'),
-              ),
-            ],
-          ),
-          for (var i = 0; i < v.appearance.rules.length; i++)
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: Color(v.appearance.rules[i].color),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-              title: Text(v.appearance.rules[i].describe()),
-              trailing: IconButton(
-                icon: const Icon(Icons.delete_outline_rounded),
-                onPressed: () {
-                  final rules = <NoteColorRule>[...v.appearance.rules]
-                    ..removeAt(i);
-                  controller.update(
-                    v.copyWith(
-                      appearance: v.appearance.copyWith(rules: rules),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      v.appearance.imagePath.isEmpty
+                          ? '音符块图片填充：未设置'
+                          : '音符块图片填充：${v.appearance.imagePath.split(Platform.pathSeparator).last}',
+                      style: text.bodyMedium,
                     ),
-                  );
-                },
+                  ),
+                  TextButton(
+                    key: const Key('pickFillImageButton'),
+                    onPressed: () => _pickFillImage(context, controller),
+                    child: const Text('选择图片…'),
+                  ),
+                  if (v.appearance.imagePath.isNotEmpty)
+                    TextButton(
+                      onPressed: () => controller.update(
+                        v.copyWith(
+                          appearance: v.appearance.copyWith(imagePath: ''),
+                        ),
+                      ),
+                      child: const Text('清除'),
+                    ),
+                ],
               ),
-            ),
-          const SizedBox(height: 28),
-          Text('指法', style: text.titleMedium),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('开启指法'),
-            value: v.showFingering,
-            onChanged: (x) => controller.update(v.copyWith(showFingering: x)),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '配色规则（按手 / 轨道 / 音高范围，先匹配先生效）',
+                      style: text.bodyMedium,
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('addRuleButton'),
+                    onPressed: () => _addRule(context, controller),
+                    child: const Text('添加规则'),
+                  ),
+                ],
+              ),
+              for (var i = 0; i < v.appearance.rules.length; i++)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: Color(v.appearance.rules[i].color),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  title: Text(v.appearance.rules[i].describe()),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded),
+                    onPressed: () {
+                      final rules = <NoteColorRule>[...v.appearance.rules]
+                        ..removeAt(i);
+                      controller.update(
+                        v.copyWith(
+                          appearance: v.appearance.copyWith(rules: rules),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              const SizedBox(height: 28),
+              Text('指法', style: text.titleMedium),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('开启指法'),
+                value: v.showFingering,
+                onChanged: (x) =>
+                    controller.update(v.copyWith(showFingering: x)),
+              ),
+              const SizedBox(height: 28),
+              Text('背景图片', style: text.titleMedium),
+              _BackdropSetting(
+                label: '开始页面背景',
+                path: v.homeBackdrop.path,
+                onPick: () => _pickBackdrop(context, controller, true),
+                onClear: v.homeBackdrop.enabled
+                    ? () => controller.update(
+                        v.copyWith(homeBackdrop: const BackdropConfig()))
+                    : null,
+              ),
+              _BackdropSetting(
+                label: '播放页面背景',
+                path: v.playerBackdrop.path,
+                onPick: () => _pickBackdrop(context, controller, false),
+                onClear: v.playerBackdrop.enabled
+                    ? () => controller.update(
+                        v.copyWith(playerBackdrop: const BackdropConfig()))
+                    : null,
+              ),
+              const SizedBox(height: 24),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.info_outline_rounded),
+                title: const Text('关于'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  sharedAxisRoute<void>(builder: (_) => const AboutPage()),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 28),
-          Text('背景图片', style: text.titleMedium),
-          _BackdropSetting(
-            label: '开始页面背景',
-            path: v.homeBackdrop.path,
-            onPick: () => _pickBackdrop(context, controller, true),
-            onClear: v.homeBackdrop.enabled
-                ? () => controller
-                    .update(v.copyWith(homeBackdrop: const BackdropConfig()))
-                : null,
-          ),
-          _BackdropSetting(
-            label: '播放页面背景',
-            path: v.playerBackdrop.path,
-            onPick: () => _pickBackdrop(context, controller, false),
-            onClear: v.playerBackdrop.enabled
-                ? () => controller
-                    .update(v.copyWith(playerBackdrop: const BackdropConfig()))
-                : null,
-          ),
-          const SizedBox(height: 24),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.info_outline_rounded),
-            title: const Text('关于'),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () => Navigator.of(context).push(
-              sharedAxisRoute<void>(builder: (_) => const AboutPage()),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
