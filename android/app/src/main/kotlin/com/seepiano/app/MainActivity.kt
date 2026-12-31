@@ -2,13 +2,19 @@ package com.seepiano.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.PendingIntent
 import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiManager
 import android.media.midi.MidiOutputPort
 import android.media.midi.MidiReceiver
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -77,6 +83,9 @@ class MainActivity : FlutterActivity() {
     private var midiData2 = 0
     private var midiDataCount = 0
     private var midiExpected = 2
+    private var usbPermissionReceiver: BroadcastReceiver? = null
+    private var pendingMidiOpenId = -1
+    private var pendingMidiOpenResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -342,6 +351,94 @@ class MainActivity : FlutterActivity() {
             }
             val info = mm.devices.firstOrNull { it.id == id }
             if (info == null) {
+                result.success(false)
+                return
+            }
+            closeMidiDevice()
+            // USB MIDI 设备在 openDevice 前通常需要 USB 访问权限（UsbManager.requestPermission）
+            if (info.type == MidiDeviceInfo.TYPE_USB) {
+                val um = getSystemService(UsbManager::class.java)
+                if (um != null) {
+                    val all = um.deviceList.values.toList()
+                    val midiLike = all.filter { isUsbMidiCandidate(it) }
+                    val targets = (if (midiLike.isNotEmpty()) midiLike else all)
+                        .filter { !um.hasPermission(it) }
+                    if (targets.isNotEmpty()) {
+                        pendingMidiOpenId = id
+                        pendingMidiOpenResult = result
+                        requestUsbPermissions(um, targets)
+                        return
+                    }
+                }
+            }
+            openMidiDeviceNow(info, result)
+        } catch (e: Exception) {
+            result.success(false)
+        }
+    }
+
+    private fun isUsbMidiCandidate(d: UsbDevice): Boolean {
+        try {
+            for (i in 0 until d.interfaceCount) {
+                val itf = d.getInterface(i)
+                if (itf.interfaceClass == 1 && itf.interfaceSubclass == 3) return true
+            }
+        } catch (_: Exception) {
+        }
+        return false
+    }
+
+    private fun requestUsbPermissions(um: UsbManager, targets: List<UsbDevice>) {
+        val action = packageName + ".USB_PERMISSION"
+        if (usbPermissionReceiver == null) {
+            val recv = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action != action) return
+                    val id = pendingMidiOpenId
+                    val r = pendingMidiOpenResult
+                    pendingMidiOpenId = -1
+                    pendingMidiOpenResult = null
+                    try {
+                        unregisterReceiver(this)
+                    } catch (_: Exception) {
+                    }
+                    usbPermissionReceiver = null
+                    if (r == null) return
+                    val mm = getSystemService(MidiManager::class.java)
+                    val info = mm?.devices?.firstOrNull { it.id == id }
+                    if (info == null) {
+                        r.success(false)
+                        return
+                    }
+                    openMidiDeviceNow(info, r)
+                }
+            }
+            usbPermissionReceiver = recv
+            val filter = IntentFilter(action)
+            try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(recv, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    registerReceiver(recv, filter)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val pi = PendingIntent.getBroadcast(
+            this, 4321, Intent(action).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+        for (d in targets) {
+            try {
+                um.requestPermission(d, pi)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun openMidiDeviceNow(info: MidiDeviceInfo, result: MethodChannel.Result) {
+        try {
+            val mm = getSystemService(MidiManager::class.java)
+            if (mm == null) {
                 result.success(false)
                 return
             }

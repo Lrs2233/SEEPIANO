@@ -1488,8 +1488,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: Text(
                       '没有找到 MIDI 输入设备。\n请用 USB 线连接电钢琴，并确认电钢琴的 MIDI/USB 输出已开启。'),
-                )
-              else
+                ),
+              if (devices.isNotEmpty && Platform.isAndroid)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('首次连接会弹出「允许访问 USB 设备」的授权窗，请点允许。'),
+                ),
+              if (devices.isNotEmpty)
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 320),
                   child: ListView(

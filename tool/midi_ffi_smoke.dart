@@ -1,4 +1,4 @@
-﻿// ignore_for_file: avoid_print
+// ignore_for_file: avoid_print
 import 'dart:ffi';
 import 'dart:io';
 
@@ -11,9 +11,11 @@ typedef _NameNative = Int32 Function(Int32 index, Pointer<Utf8> out, Int32 cap);
 typedef _NameDart = int Function(int index, Pointer<Utf8> out, int cap);
 
 void main() {
-  final dll = r'D:\deepseek-harness\default-workspace\midi_waterfall\build\windows\x64\runner\Release\midi_waterfall_native.dll';
+  const dll =
+      r'D:\deepseek-harness\default-workspace\midi_waterfall\build\windows\x64\runner\Release\midi_waterfall_native.dll';
   final lib = DynamicLibrary.open(dll);
-  final count = lib.lookupFunction<_CountNative, _CountDart>('mw_midi_in_count');
+  final count =
+      lib.lookupFunction<_CountNative, _CountDart>('mw_midi_in_count');
   final name = lib.lookupFunction<_NameNative, _NameDart>('mw_midi_in_name');
   final n = count();
   print('midi in devices: $n');
@@ -24,7 +26,11 @@ void main() {
     calloc.free(buf);
   }
   final e = NativeAudioEngine.openFromPath(dll);
-  if (e == null) { print('engine open failed'); exitCode = 1; return; }
+  if (e == null) {
+    print('engine open failed');
+    exitCode = 1;
+    return;
+  }
   e.liveNoteOn(60, velocity: 100);
   sleep(const Duration(milliseconds: 300));
   print('after liveNoteOn: isPlaying=${e.isPlaying} pos=${e.positionSeconds}');
