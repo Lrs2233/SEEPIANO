@@ -106,11 +106,18 @@ class MainActivity : FlutterActivity() {
                 "hasFilePermission" -> result.success(hasAllFilesAccess())
                 "requestFilePermission" -> requestFilePermission(result)
                 "startPlaybackService" -> {
-                    startPlaybackServiceCompat()
+                    try {
+                        startPlaybackServiceCompat()
+                    } catch (e: Exception) {
+                        // 前台服务启动失败（后台限制等）不应该让应用崩溃
+                    }
                     result.success(null)
                 }
                 "stopPlaybackService" -> {
-                    stopService(Intent(this, PlaybackService::class.java))
+                    try {
+                        stopService(Intent(this, PlaybackService::class.java))
+                    } catch (e: Exception) {
+                    }
                     result.success(null)
                 }
                 "openUrl" -> {

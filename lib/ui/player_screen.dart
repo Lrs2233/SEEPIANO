@@ -179,9 +179,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     final playing = _clock.isPlaying;
     if (_playingNotifier.value != playing) _playingNotifier.value = playing;
     if (!Platform.isAndroid) return;
-    if (playing == _serviceRunning) return;
-    _serviceRunning = playing;
-    if (playing) {
+    // 练习模式是静音的（不出声）——不需要后台播放前台服务。
+    // 练习中 play/pause 反复 startForegroundService / stopService 在 Android 上
+    // 可能触发前台服务契约崩溃（did not then call startForeground / 不允许启动）。
+    final wantService = playing && !_practiceMode;
+    if (wantService == _serviceRunning) return;
+    _serviceRunning = wantService;
+    if (wantService) {
       unawaited(AndroidFileChannel.startPlaybackService());
     } else {
       unawaited(AndroidFileChannel.stopPlaybackService());
@@ -1590,6 +1594,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       _practiceGateIdx = 0;
     });
     _engine?.setMuted(false);
+    // 退出练习后如果还在播放，恢复此前台服务状态
+    _onClockPlayState();
   }
 
   void _rebuildPracticeGates() {
