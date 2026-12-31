@@ -29,6 +29,7 @@ import 'android_files.dart';
 import 'backdrop_view.dart';
 import 'motion.dart';
 import 'note_action_menu.dart';
+import 'pedal_indicator.dart';
 import 'settings_page.dart';
 import 'sound_font_sheet.dart';
 import 'theme/app_theme.dart';
@@ -1392,6 +1393,15 @@ class _PlayerScreenState extends State<PlayerScreen>
                                           : '练习 · $_practiceHandLabel')),
                                 ),
                               ),
+                            ),
+                          ),
+                        if (widget.song.pedals.isNotEmpty && !_editMode)
+                          Positioned(
+                            top: 8,
+                            right: 8,
+                            child: PedalIndicator(
+                              song: widget.song,
+                              clock: _clock,
                             ),
                           ),
                         if (_boxSelecting &&

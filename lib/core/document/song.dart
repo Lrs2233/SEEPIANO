@@ -108,6 +108,58 @@ class Song {
     _pedalEnds = ends;
   }
 
+  // —— 延音踏板（CC64）整体状态段（合并所有通道）—— 供播放页踏板指示器查询 ——
+  List<int>? _pedalDownStarts;
+  List<int>? _pedalDownEnds;
+
+  void _buildPedalDownIntervals() {
+    final down = <int>{};
+    final starts = <int>[];
+    final ends = <int>[];
+    int? since;
+    for (final p in pedals) {
+      if (p.down) {
+        down.add(p.channel);
+      } else {
+        down.remove(p.channel);
+      }
+      if (down.isNotEmpty && since == null) since = p.tick;
+      if (down.isEmpty && since != null) {
+        starts.add(since);
+        ends.add(p.tick);
+        since = null;
+      }
+    }
+    if (since != null) {
+      // 踏板最后没松开 → 一直算踩下
+      starts.add(since);
+      ends.add(1 << 30);
+    }
+    _pedalDownStarts = starts;
+    _pedalDownEnds = ends;
+  }
+
+  /// 某 tick 时是否有任意通道的延音踏板（CC64）踩下 —— 播放页踏板指示器用。
+  bool pedalDownAtTick(int tick) {
+    if (pedals.isEmpty) return false;
+    if (_pedalDownStarts == null) _buildPedalDownIntervals();
+    final starts = _pedalDownStarts!;
+    if (starts.isEmpty) return false;
+    var lo = 0;
+    var hi = starts.length - 1;
+    var ans = -1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (starts[mid] <= tick) {
+        ans = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return ans >= 0 && tick < _pedalDownEnds![ans];
+  }
+
   /// 含延音踏板效果后的实际收音 tick：
   /// 若音符 tickOff 时踏板踩下 → 收音延到该踏板松开的 tick。
   /// （踏板段已预计算，二分查找 O(log S)；不再每次遍历全部踏板。）

@@ -105,4 +105,34 @@ void main() {
     expect(resong.pedals.length, 2);
     expect(resong.soundingEndTick(resong.notes.single), 960);
   });
+
+  test('pedalDownAtTick：合并多通道，踩下区间内为 true', () {
+    final song = _song(<MidiEvent>[
+      _cc64(0, 127), // ch0 踩下
+      _cc64(100, 127, 1), // ch1 也踩下（仍在踩）
+      _cc64(200, 0), // ch0 松开，但 ch1 还踩着
+      _cc64(300, 0, 1), // ch1 松开 → 全松开
+      _cc64(500, 127), // 再踩下
+      _cc64(700, 0),
+    ]);
+    expect(song.pedalDownAtTick(-1), isFalse);
+    expect(song.pedalDownAtTick(0), isTrue);
+    expect(song.pedalDownAtTick(150), isTrue);
+    expect(song.pedalDownAtTick(250), isTrue); // ch1 仍踩
+    expect(song.pedalDownAtTick(300), isFalse);
+    expect(song.pedalDownAtTick(499), isFalse);
+    expect(song.pedalDownAtTick(500), isTrue);
+    expect(song.pedalDownAtTick(700), isFalse);
+    expect(song.pedalDownAtTick(9999), isFalse);
+  });
+
+  test('pedalDownAtTick：没有踏板 false；最后未松开视为一直踩下', () {
+    final none = _song(<MidiEvent>[_noteOn(0, 60), _noteOff(480, 60)]);
+    expect(none.pedalDownAtTick(0), isFalse);
+
+    final held = _song(<MidiEvent>[_cc64(100, 127)]);
+    expect(held.pedalDownAtTick(99), isFalse);
+    expect(held.pedalDownAtTick(100), isTrue);
+    expect(held.pedalDownAtTick(100000), isTrue);
+  });
 }

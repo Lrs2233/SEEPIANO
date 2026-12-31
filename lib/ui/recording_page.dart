@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/settings.dart';
@@ -27,7 +28,8 @@ class RecordingPage extends StatefulWidget {
   State<RecordingPage> createState() => _RecordingPageState();
 }
 
-class _RecordingPageState extends State<RecordingPage> {
+class _RecordingPageState extends State<RecordingPage>
+    with SingleTickerProviderStateMixin {
   final List<RecordingNote> _notes = <RecordingNote>[];
   final Map<int, RecordingNote> _active = <int, RecordingNote>{};
   final List<({double ms, int type, int key, int vel, int ch})> _extras = [];
@@ -35,15 +37,27 @@ class _RecordingPageState extends State<RecordingPage> {
   final Set<int> _pressedKeys = <int>{};
   bool _recording = false;
   DateTime? _recStart;
-  Timer? _tickTimer;
+  late final Ticker _ticker;
   Timer? _pollTimer;
   bool _pollBusy = false;
   String? _deviceName;
   double? _pendingEndMs;
 
   @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_onTick);
+  }
+
+  /// vsync 每帧回调：驱动逆向瀑布动画（只更新 elapsedMs，不 setState 重建页面）。
+  void _onTick(Duration elapsed) {
+    if (!_recording) return;
+    _elapsedMs.value = elapsed.inMicroseconds / 1000.0;
+  }
+
+  @override
   void dispose() {
-    _tickTimer?.cancel();
+    _ticker.dispose();
     _pollTimer?.cancel();
     unawaited(MidiInput.close());
     _elapsedMs.dispose();
@@ -164,7 +178,7 @@ class _RecordingPageState extends State<RecordingPage> {
 
   void _startRecording() {
     if (_deviceName == null) return;
-    _tickTimer?.cancel();
+    _ticker.stop();
     setState(() {
       _recording = true;
       _pendingEndMs = null;
@@ -174,16 +188,11 @@ class _RecordingPageState extends State<RecordingPage> {
       _extras.clear();
       _elapsedMs.value = 0;
     });
-    _tickTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      final s = _recStart;
-      if (s == null) return;
-      _elapsedMs.value = DateTime.now().difference(s).inMicroseconds / 1000.0;
-    });
+    _ticker.start();
   }
 
   Future<void> _stopRecording() async {
-    _tickTimer?.cancel();
-    _tickTimer = null;
+    _ticker.stop();
     final start = _recStart;
     if (start == null) return;
     final endMs = DateTime.now().difference(start).inMicroseconds / 1000.0;
@@ -406,6 +415,7 @@ class _RecordingPageState extends State<RecordingPage> {
             color: scheme.primary,
             velocityMode: v.velocityMode,
             velocityPercent: velPct,
+            repaint: _elapsedMs,
           ),
         ),
         if (_recording || _pendingEndMs != null)
