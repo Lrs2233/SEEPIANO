@@ -829,9 +829,28 @@ class _PlayerScreenState extends State<PlayerScreen>
             .showSnackBar(const SnackBar(content: Text('已覆盖原 MIDI 文件')));
         _popAfterClean();
       } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('写入失败：$e')));
+        if (!mounted) return;
+        // 覆盖失败（被占用 / 只读 / 权限不足）→ 提供另存兜底
+        final fallback = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('无法覆盖原文件'),
+            content: Text('原文件可能被其他程序占用、只读或没有写权限。\n\n$e\n\n要改为另存一份吗？'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('另存为…'),
+              ),
+            ],
+          ),
+        );
+        if (fallback == true && mounted) {
+          final ok = await _exportEditedMidiDialog();
+          if (ok && mounted) _popAfterClean();
         }
       }
     }
