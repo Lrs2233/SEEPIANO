@@ -74,6 +74,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _midiPollBusy = false;
   final Set<int> _midiPressedKeys = <int>{};
   bool _recording = false;
+  final List<({double ms, int type, int key, int vel, int ch})> _recExtras = [];
   DateTime? _recStart;
   final List<RecordingNote> _recNotes = <RecordingNote>[];
   final Map<int, RecordingNote> _recActive = <int, RecordingNote>{};
@@ -84,13 +85,12 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _practiceMode = false;
   int _practiceHand = 0; // 0 双手, 1 左手(轨道A / track 0), 2 右手(轨道B / track 1)
   bool _practiceAwaiting = false;
-  final Set<int> _practiceSkipped = <int>{};
   List<int> _practiceGateTicks = <int>[];
   int _practiceGateIdx = 0;
   final Map<int, int> _practiceGateExpected = <int, int>{};
+  Timer? _practiceSettleTimer;
+  bool _practiceSettling = false;
 
-  /// 编辑 / 练习模式下，音符可拖拽（练习里拖走=跳过这个音）。
-  bool get _noteEditGestures => _editMode || _practiceMode;
   int _dragOrigTickOn = 0;
   int _dragOrigTickOff = 0;
   int _dragOrigKey = 0;
@@ -342,6 +342,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     _midiPollTimer?.cancel();
     _recTimer?.cancel();
+    _practiceSettleTimer?.cancel();
     unawaited(MidiInput.close());
     _recElapsedMs.dispose();
     _doc.removeListener(_onDocChanged);
@@ -413,6 +414,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   int _snapTick(int tick, int grid) => (tick / grid).round() * grid;
 
   void _beginPan(DragStartDetails d) {
+    _practiceSettleTimer?.cancel();
+    _practiceSettling = false;
     _panning = true;
     _panStartX = d.localPosition.dx;
     _panStartScroll = _scrollKeys;
@@ -452,7 +455,13 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _endPan() {
-    if (_panSeeking && _panWasPlaying) _clock.play();
+    if (_panSeeking) {
+      if (_practiceMode) {
+        _practiceAfterSeek(); // 松手后先定住 0.5s 重新计算卡点，再继续下落
+      } else if (_panWasPlaying) {
+        _clock.play();
+      }
+    }
     _panning = false;
     _panSeeking = false;
     _panWasPlaying = false;
@@ -465,7 +474,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _onSeekDragEnd() {
-    if (_seekWasPlaying) _clock.play();
+    if (_practiceMode) {
+      _practiceAfterSeek();
+    } else if (_seekWasPlaying) {
+      _clock.play();
+    }
     _seekWasPlaying = false;
   }
 
@@ -612,19 +625,6 @@ class _PlayerScreenState extends State<PlayerScreen>
         } on ArgumentError {
           // 非法目标（理论上已 clamp）→ 保持原样
         }
-      }
-    }
-    final dragChanged = newOn != _dragOrigTickOn ||
-        newOff != _dragOrigTickOff ||
-        newKey != _dragOrigKey;
-    if (_practiceMode && dragChanged) {
-      // 练习模式：拖走的音符本场跳过，不再卡在命中线
-      _practiceSkipped.add(n.id);
-      _practiceGateExpected.remove(n.id);
-      if (_practiceAwaiting && _practiceGateExpected.isEmpty) {
-        _practiceGateComplete();
-      } else if (!_practiceAwaiting) {
-        _rebuildPracticeGates();
       }
     }
     _dragNote = null;
@@ -1284,24 +1284,21 @@ class _PlayerScreenState extends State<PlayerScreen>
                         : ((_noteAdjustMode || _practiceMode)
                             ? null
                             : _togglePlay),
-                    onLongPressStart: _noteEditGestures
+                    onLongPressStart: _editMode
                         ? (d) => _onNoteLongPressStart(d, viewSize, config)
                         : null,
-                    onLongPressMoveUpdate: _noteEditGestures
+                    onLongPressMoveUpdate: _editMode
                         ? (d) => _onNoteLongPressMove(d, viewSize, config)
                         : null,
-                    onLongPressEnd: _noteEditGestures
-                        ? (d) => _onNoteLongPressEnd(d)
-                        : null,
-                    onPanStart: _noteEditGestures
+                    onLongPressEnd:
+                        _editMode ? (d) => _onNoteLongPressEnd(d) : null,
+                    onPanStart: _editMode
                         ? (d) => _beginDrag(d, viewSize, config)
                         : (d) => _beginPan(d),
-                    onPanUpdate: _noteEditGestures
+                    onPanUpdate: _editMode
                         ? (d) => _updateDrag(d, viewSize, config)
                         : (d) => _updatePan(d, viewSize),
-                    onPanEnd: _noteEditGestures
-                        ? (_) => _endDrag()
-                        : (_) => _endPan(),
+                    onPanEnd: _editMode ? (_) => _endDrag() : (_) => _endPan(),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -1382,7 +1379,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       horizontal: 16, vertical: 8),
                                   child: Text(_practiceAwaiting
                                       ? '练习 · $_practiceHandLabel · 请弹：${_practiceExpectedNames()}'
-                                      : '练习 · $_practiceHandLabel'),
+                                      : (_practiceSettling
+                                          ? '练习 · $_practiceHandLabel · …'
+                                          : '练习 · $_practiceHandLabel')),
                                 ),
                               ),
                             ),
@@ -1554,11 +1553,13 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _startPractice(int hand) {
+    _practiceSettleTimer?.cancel();
+    _practiceSettleTimer = null;
     if (_clock.isPlaying) _clock.pause();
     setState(() {
       _practiceMode = true;
+      _practiceSettling = false;
       _practiceHand = hand;
-      _practiceSkipped.clear();
       _practiceAwaiting = false;
       _practiceGateExpected.clear();
     });
@@ -1572,9 +1573,12 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _stopPractice() {
+    _practiceSettleTimer?.cancel();
+    _practiceSettleTimer = null;
     setState(() {
       _practiceMode = false;
       _practiceAwaiting = false;
+      _practiceSettling = false;
       _practiceGateExpected.clear();
       _practiceGateTicks = <int>[];
       _practiceGateIdx = 0;
@@ -1585,7 +1589,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     final ticks = <int>{};
     for (final n in widget.song.notes) {
       if (!_practiceGateFor(n)) continue;
-      if (_practiceSkipped.contains(n.id)) continue;
       ticks.add(n.tickOn);
     }
     final sorted = ticks.toList()..sort();
@@ -1596,9 +1599,27 @@ class _PlayerScreenState extends State<PlayerScreen>
     _practiceGateIdx = i;
   }
 
+  /// 拖拽/seek 松手后：定住 500ms 重新计算当前位置的卡点，然后再继续下落。
+  /// （这半秒用户只会觉得是在等他可能的下一次拖动。）
+  void _practiceAfterSeek() {
+    _practiceSettleTimer?.cancel();
+    setState(() {
+      _practiceSettling = true;
+      _practiceAwaiting = false;
+      _practiceGateExpected.clear();
+    });
+    _practiceSettleTimer = Timer(const Duration(milliseconds: 500), () {
+      _practiceSettleTimer = null;
+      if (!mounted || !_practiceMode) return;
+      setState(() => _practiceSettling = false);
+      _rebuildPracticeGates();
+      _clock.play();
+    });
+  }
+
   /// 每帧（时钟通知）检查：下一个"该练的"音符是否已经落到命中线 → 停住等按键。
   void _onPracticeTick() {
-    if (!_practiceMode || _practiceAwaiting) return;
+    if (!_practiceMode || _practiceAwaiting || _practiceSettling) return;
     if (!_clock.isPlaying) return;
     if (_practiceGateIdx >= _practiceGateTicks.length) return;
     final tempo = widget.song.tempoMap;
@@ -1609,9 +1630,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _clock.seek(gateSec);
     final expected = <int, int>{};
     for (final n in widget.song.notes) {
-      if (n.tickOn == gateTick &&
-          _practiceGateFor(n) &&
-          !_practiceSkipped.contains(n.id)) {
+      if (n.tickOn == gateTick && _practiceGateFor(n)) {
         expected[n.id] = n.key;
       }
     }
@@ -1621,7 +1640,6 @@ class _PlayerScreenState extends State<PlayerScreen>
         ..addAll(expected);
       _practiceAwaiting = true;
     });
-    if (expected.isEmpty) _practiceGateComplete();
   }
 
   void _practiceOnKey(int key) {
@@ -1645,6 +1663,173 @@ class _PlayerScreenState extends State<PlayerScreen>
       _practiceGateIdx++;
     });
     if (_practiceMode && !_clock.isPlaying) _clock.play();
+  }
+
+  // ---------------- ⋮ 菜单（分类 + 二级菜单） ----------------
+
+  String _velocityModeLabel(int mode) =>
+      mode == 1 ? '亮度' : (mode == 2 ? '数字' : '已关闭');
+
+  String get _pianoMenuSubtitle {
+    if (_recording) return '录制中…';
+    if (_practiceMode) return '练习中 · $_practiceHandLabel';
+    if (_midiDeviceName != null) return '已连接 · $_midiDeviceName';
+    return '未连接';
+  }
+
+  Widget _menuCategory(String title, String subtitle, IconData icon) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: scheme.onSurfaceVariant),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(title),
+              Text(subtitle,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant)),
+            ],
+          ),
+        ),
+        Icon(Icons.chevron_right_rounded,
+            size: 20, color: scheme.onSurfaceVariant),
+      ],
+    );
+  }
+
+  Future<void> _showCatFingering() async {
+    final settings = SettingsScope.of(context);
+    final on = settings.value.showFingering;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('指法'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop('toggle'),
+            child: Text(on ? '关闭指法' : '开启指法'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop('adjust'),
+            child: Text(_noteAdjustMode ? '退出指法调整' : '指法调整…'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'toggle') {
+      settings.update(settings.value.copyWith(showFingering: !on));
+    } else if (action == 'adjust') {
+      setState(() {
+        _noteAdjustMode = !_noteAdjustMode;
+        if (_noteAdjustMode) _clock.pause();
+      });
+      if (_noteAdjustMode) _ensureFingersLoaded();
+    }
+  }
+
+  Future<void> _showCatVelocity() async {
+    final settings = SettingsScope.of(context);
+    final cur = settings.value.velocityMode;
+    final choice = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('力度显示'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(0),
+            child: Text(cur == 0 ? '关闭（当前）' : '关闭'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(1),
+            child: Text(cur == 1 ? '亮度（当前）' : '亮度'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(2),
+            child: Text(cur == 2 ? '数字（当前）' : '数字'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    settings.update(settings.value.copyWith(velocityMode: choice));
+  }
+
+  Future<void> _showCatPiano() async {
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('电钢琴'),
+        children: [
+          if (_midiDeviceName != null)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop('disconnect'),
+              child: Text('断开：$_midiDeviceName'),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop('connect'),
+            child: Text(_midiDeviceName == null ? '连接电钢琴…' : '更换电钢琴…'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop('practice'),
+            child: Text(_practiceMode ? '退出练习模式' : '练习模式（双手 / 左手 / 右手）…'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop('record'),
+            child: Text(_recording ? '停止录制并保存 MIDI' : '录制 MIDI'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'disconnect') {
+      await _disconnectMidi();
+    } else if (action == 'connect') {
+      await _showMidiConnectDialog();
+    } else if (action == 'practice') {
+      await _togglePracticeDialog();
+    } else if (action == 'record') {
+      _toggleRecording();
+    }
+  }
+
+  Future<void> _showCatEdit() async {
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('编辑'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop('edit'),
+            child: Text(_editMode ? '退出编辑模式' : '进入编辑模式'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop('export'),
+            child: const Text('导出编辑后的 MIDI…'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'edit') {
+      setState(() {
+        _editMode = !_editMode;
+        if (_editMode) {
+          _clock.pause();
+        } else {
+          _selectedNote = null;
+          _multiSelectedIds.clear();
+        }
+      });
+    } else if (action == 'export') {
+      unawaited(_exportEditedMidiDialog());
+    }
   }
 
   Future<void> _showMidiConnectDialog() async {
@@ -1803,6 +1988,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     } else if (e.type == 0) {
       final n = _recActive.remove(e.key);
       if (n != null) n.endMs = ms;
+    } else if (e.type >= 2) {
+      // CC（含 CC64 踏板）/ 弯音 / 音色切换等细节
+      _recExtras.add(
+          (ms: ms, type: e.type, key: e.key, vel: e.velocity, ch: e.channel));
     }
   }
 
@@ -1822,6 +2011,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _recStart = DateTime.now();
       _recNotes.clear();
       _recActive.clear();
+      _recExtras.clear();
       _recElapsedMs.value = 0;
     });
     _recTimer?.cancel();
@@ -1885,6 +2075,29 @@ class _PlayerScreenState extends State<PlayerScreen>
       events.add(MidiEvent(
           tick: t1, kind: MidiEventKind.noteOff, channel: 0, note: n.key));
     }
+    for (final x in _recExtras) {
+      final tick = (x.ms * ticksPerMs).round();
+      if (x.type == 2) {
+        events.add(MidiEvent(
+            tick: tick,
+            kind: MidiEventKind.controlChange,
+            channel: x.ch,
+            controlNumber: x.key,
+            controlValue: x.vel));
+      } else if (x.type == 3) {
+        events.add(MidiEvent(
+            tick: tick,
+            kind: MidiEventKind.pitchBend,
+            channel: x.ch,
+            pitchBend: x.key - 8192));
+      } else if (x.type == 4) {
+        events.add(MidiEvent(
+            tick: tick,
+            kind: MidiEventKind.programChange,
+            channel: x.ch,
+            program: x.key));
+      }
+    }
     events.sort((a, b) => a.tick.compareTo(b.tick));
     events.add(MidiEvent(
         tick: (endMs * ticksPerMs).round() + 1,
@@ -1897,8 +2110,8 @@ class _PlayerScreenState extends State<PlayerScreen>
 
     String dir;
     if (Platform.isAndroid) {
-      final base = await AndroidFileChannel.filesDir();
-      dir = '${base ?? Directory.systemTemp.path}/recordings';
+      final base = await AndroidFileChannel.recordingsDir();
+      dir = base ?? '${Directory.systemTemp.path}/recordings';
     } else {
       final home = Platform.environment['USERPROFILE'] ??
           Platform.environment['HOME'] ??
@@ -2035,85 +2248,46 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
     final moreBtn = PopupMenuButton<String>(
       key: const Key('moreMenuButton'),
-      tooltip: '更多（指法…）',
+      tooltip: '更多',
       icon: const Icon(Icons.more_vert_rounded),
       onSelected: (value) {
-        final cur = settings.value;
-        if (value == 'fingering') {
-          settings.update(cur.copyWith(showFingering: !cur.showFingering));
-        } else if (value == 'velocity_bright') {
-          settings.update(
-              cur.copyWith(velocityMode: cur.velocityMode == 1 ? 0 : 1));
-        } else if (value == 'velocity_number') {
-          settings.update(
-              cur.copyWith(velocityMode: cur.velocityMode == 2 ? 0 : 2));
-        } else if (value == 'midi') {
-          unawaited(_showMidiConnectDialog());
-        } else if (value == 'practice') {
-          unawaited(_togglePracticeDialog());
-        } else if (value == 'record') {
-          _toggleRecording();
-        } else if (value == 'adjust') {
-          setState(() {
-            _noteAdjustMode = !_noteAdjustMode;
-            if (_noteAdjustMode) _clock.pause();
-          });
-          if (_noteAdjustMode) _ensureFingersLoaded();
-        } else if (value == 'edit') {
-          setState(() {
-            _editMode = !_editMode;
-            if (_editMode) {
-              _clock.pause();
-            } else {
-              _selectedNote = null;
-              _multiSelectedIds.clear();
-            }
-          });
-        } else if (value == 'export') {
-          unawaited(_exportEditedMidiDialog());
+        if (value == 'cat_fingering') {
+          unawaited(_showCatFingering());
+        } else if (value == 'cat_velocity') {
+          unawaited(_showCatVelocity());
+        } else if (value == 'cat_piano') {
+          unawaited(_showCatPiano());
+        } else if (value == 'cat_edit') {
+          unawaited(_showCatEdit());
         }
       },
       itemBuilder: (context) => <PopupMenuEntry<String>>[
-        CheckedPopupMenuItem<String>(
-          value: 'fingering',
-          checked: settings.value.showFingering,
-          child: const Text('开启指法'),
-        ),
-        CheckedPopupMenuItem<String>(
-          value: 'velocity_bright',
-          checked: settings.value.velocityMode == 1,
-          child: const Text('力度显示：亮度'),
-        ),
-        CheckedPopupMenuItem<String>(
-          value: 'velocity_number',
-          checked: settings.value.velocityMode == 2,
-          child: const Text('力度显示：数字'),
+        PopupMenuItem<String>(
+          value: 'cat_fingering',
+          height: 56,
+          child: _menuCategory(
+              '指法',
+              settings.value.showFingering ? '已开启' : '已关闭',
+              Icons.pan_tool_alt_rounded),
         ),
         PopupMenuItem<String>(
-          value: 'midi',
-          child:
-              Text(_midiDeviceName == null ? '连接电钢琴…' : '电钢琴：$_midiDeviceName'),
+          value: 'cat_velocity',
+          height: 56,
+          child: _menuCategory(
+              '力度显示',
+              _velocityModeLabel(settings.value.velocityMode),
+              Icons.opacity_rounded),
         ),
         PopupMenuItem<String>(
-          value: 'record',
-          child: Text(_recording ? '停止录制并保存 MIDI' : '录制 MIDI（电钢琴）'),
+          value: 'cat_piano',
+          height: 56,
+          child: _menuCategory('电钢琴', _pianoMenuSubtitle, Icons.piano_rounded),
         ),
         PopupMenuItem<String>(
-          value: 'practice',
-          child: Text(_practiceMode ? '退出练习模式' : '练习模式（电钢琴）…'),
-        ),
-        PopupMenuItem<String>(
-          value: 'adjust',
-          child: Text(_noteAdjustMode ? '退出指法调整' : '指法调整…'),
-        ),
-        PopupMenuItem<String>(
-          value: 'edit',
-          child: Text(_editMode ? '退出编辑模式' : '编辑模式…'),
-        ),
-        const PopupMenuDivider(),
-        const PopupMenuItem<String>(
-          value: 'export',
-          child: Text('导出编辑后的 MIDI…'),
+          value: 'cat_edit',
+          height: 56,
+          child: _menuCategory(
+              '编辑', _editMode ? '编辑模式' : '普通', Icons.edit_rounded),
         ),
       ],
     );

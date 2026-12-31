@@ -11,6 +11,7 @@ import 'file_pick.dart';
 import 'backdrop_view.dart';
 import 'google_shapes.dart';
 import 'motion.dart';
+import 'recordings_page.dart';
 import 'player_screen.dart';
 import 'settings_page.dart';
 
@@ -192,6 +193,21 @@ class HomeScreen extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (Platform.isAndroid) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          key: const Key('recordingsButton'),
+                          onPressed: () => Navigator.of(context).push(
+                            sharedAxisRoute<void>(
+                                builder: (_) => const RecordingsPage()),
+                          ),
+                          icon: const Icon(Icons.library_music_rounded),
+                          label: const Text('我的录制'),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

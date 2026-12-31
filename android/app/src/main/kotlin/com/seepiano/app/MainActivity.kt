@@ -127,6 +127,11 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "getRecordingsDir" -> result.success(recordingsDir())
+                "shareFile" -> {
+                    val p = call.arguments as? String
+                    result.success(p != null && shareFile(p))
+                }
                 "midiInList" -> result.success(midiDeviceList())
                 "midiInOpen" -> openMidiDevice((call.arguments as? Number)?.toInt() ?: -1, result)
                 "midiInClose" -> {
@@ -512,15 +517,26 @@ class MainActivity : FlutterActivity() {
                     val kind = midiStatus and 0xF0
                     val ch = midiStatus and 0x0F
                     var type = -1
+                    var evKey = midiData1
+                    var evVel = d2
                     if (kind == 0x90 && d2 > 0) type = 1
                     else if (kind == 0x80 || kind == 0x90) type = 0
-                    else if (kind == 0xB0 && midiData1 == 64) type = 2
+                    else if (kind == 0xB0) type = 2 // 所有 CC（含 CC64 延音踏板）
+                    else if (kind == 0xE0) {
+                        type = 3 // pitch bend 0..16383
+                        evKey = (midiData2 shl 7) or midiData1
+                        evVel = 0
+                    } else if (kind == 0xC0) {
+                        type = 4 // program change
+                        evKey = midiData1
+                        evVel = 0
+                    }
                     if (type >= 0 && midiEvents.size < 8192) {
                         midiEvents.add(
                             mapOf(
                                 "type" to type,
-                                "key" to midiData1,
-                                "velocity" to d2,
+                                "key" to evKey,
+                                "velocity" to evVel,
                                 "channel" to ch
                             )
                         )
@@ -536,6 +552,32 @@ class MainActivity : FlutterActivity() {
             val copy = ArrayList(midiEvents)
             midiEvents.clear()
             return copy
+        }
+    }
+
+    // ---------------- 我的录制（Android/data/<pkg>/files/recordings） ----------------
+
+    private fun recordingsDir(): String {
+        val d = getExternalFilesDir("recordings") ?: File(filesDir, "recordings")
+        if (!d.exists()) d.mkdirs()
+        return d.absolutePath
+    }
+
+    private fun shareFile(path: String): Boolean {
+        val f = File(path)
+        if (!f.exists()) return false
+        return try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", f)
+            val i = Intent(Intent.ACTION_SEND).apply {
+                type = "audio/midi"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(i, "分享录制 MIDI"))
+            true
+        } catch (e: Exception) {
+            false
         }
     }
 }

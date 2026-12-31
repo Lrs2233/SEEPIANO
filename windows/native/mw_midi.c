@@ -72,8 +72,12 @@ static void CALLBACK mw_midi_in_proc(HMIDIIN h, UINT msg, DWORD_PTR inst, DWORD_
         else mw_midi_push(t, 0, d1, 0, ch);
     } else if (kind == 0x80) {
         mw_midi_push(t, 0, d1, d2, ch);
-    } else if (kind == 0xB0 && d1 == 64) {
-        mw_midi_push(t, 2, 64, d2, ch);
+    } else if (kind == 0xB0) {
+        mw_midi_push(t, 2, d1, d2, ch); /* 所有 CC（含 CC64 踏板） */
+    } else if (kind == 0xE0) {
+        mw_midi_push(t, 3, (d2 << 7) | d1, 0, ch); /* pitch bend 0..16383 */
+    } else if (kind == 0xC0) {
+        mw_midi_push(t, 4, d1, 0, ch); /* program change */
     }
 }
 

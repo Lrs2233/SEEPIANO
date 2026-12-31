@@ -76,4 +76,22 @@ class AndroidFileChannel {
       return null;
     });
   }
+
+  /// Android 录制目录：Android/data/<pkg>/files/recordings（外部私有目录，文件管理器可见）。
+  static Future<String?> recordingsDir() async {
+    try {
+      return await _channel.invokeMethod<String>('getRecordingsDir');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 用系统分享面板分享一个文件（FileProvider + ACTION_SEND）。
+  static Future<bool> shareFile(String path) async {
+    try {
+      return await _channel.invokeMethod<bool>('shareFile', path) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }
