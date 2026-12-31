@@ -6,6 +6,7 @@ import '../core/midi/smf_types.dart';
 import '../core/song_loader.dart';
 import 'motion.dart';
 import 'player_screen.dart';
+import 'recording_page.dart';
 import 'android_files.dart';
 
 /// Android「我的录制」：列出 Android/data/<pkg>/files/recordings 里的 MIDI，
@@ -141,6 +142,16 @@ class _RecordingsPageState extends State<RecordingsPage> {
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _refresh,
           ),
+          IconButton(
+            tooltip: '录制 MIDI',
+            icon: Icon(Icons.fiber_manual_record_rounded, color: scheme.error),
+            onPressed: () async {
+              await Navigator.of(context).push(
+                sharedAxisRoute<void>(builder: (_) => const RecordingPage()),
+              );
+              _refresh();
+            },
+          ),
         ],
       ),
       body: _loading
@@ -150,7 +161,7 @@ class _RecordingsPageState extends State<RecordingsPage> {
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
-                      '还没有录制。\n在播放页 ⋮ → 电钢琴 → 录制 MIDI，录完会保存在这里。',
+                      '还没有录制。\n点右上角 ● 录制 MIDI，录完会保存在这里。',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: scheme.onSurfaceVariant),
                     ),

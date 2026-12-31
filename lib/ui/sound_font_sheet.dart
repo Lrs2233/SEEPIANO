@@ -22,7 +22,7 @@ Future<void> showSoundFontSheet(
 }
 
 /// 音色 / SF2 管理：选择 SF2 文件、历史 SF2 快速切换、preset(bank/program) 列表、
-/// 回到内置钢琴（FreePats Upright Piano KW Small，CC0）。
+/// 回到内置钢琴（Kawai SK EX Warm）。
 class SoundFontSheet extends StatefulWidget {
   const SoundFontSheet(
       {super.key, required this.engine, required this.settings});
@@ -160,7 +160,7 @@ class _SoundFontSheetState extends State<SoundFontSheet> {
     final path = widget.settings.value.sf2Path;
     final history = widget.settings.value.sf2History;
     final currentLabel = path.isEmpty
-        ? '内置钢琴（Upright Piano KW Small）'
+        ? '内置钢琴（Kawai SK EX Warm）'
         : '${path.split(Platform.pathSeparator).last} · preset $selected';
 
     return SafeArea(

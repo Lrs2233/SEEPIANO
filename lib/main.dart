@@ -11,6 +11,7 @@ import 'core/song_loader.dart';
 import 'ui/file_drop.dart';
 import 'ui/android_files.dart';
 import 'ui/home_screen.dart';
+import 'ui/launch_screen.dart';
 import 'ui/motion.dart';
 import 'ui/player_screen.dart';
 import 'ui/theme/app_theme.dart';
@@ -76,9 +77,13 @@ Future<void> main() async {
 }
 
 class MidiWaterfallApp extends StatefulWidget {
-  const MidiWaterfallApp({super.key, required this.settings});
+  const MidiWaterfallApp(
+      {super.key, required this.settings, this.showLaunch = true});
 
   final SettingsController settings;
+
+  /// 测试里可以关掉启动动画直接进首页。
+  final bool showLaunch;
 
   @override
   State<MidiWaterfallApp> createState() => _MidiWaterfallAppState();
@@ -181,7 +186,7 @@ class _MidiWaterfallAppState extends State<MidiWaterfallApp> {
             theme: buildAppTheme(seed: seed, brightness: Brightness.light),
             darkTheme: buildAppTheme(seed: seed, brightness: Brightness.dark),
             themeMode: v.themeMode,
-            home: const HomeScreen(),
+            home: widget.showLaunch ? const LaunchScreen() : const HomeScreen(),
           ),
         );
       },

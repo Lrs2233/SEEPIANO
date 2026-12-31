@@ -52,6 +52,8 @@ typedef _SetRateNative = Void Function(Double rate);
 typedef _SetRateDart = void Function(double rate);
 typedef _GetDoubleNative = Double Function();
 typedef _GetDoubleDart = double Function();
+typedef _MuteNative = Void Function(Int32 muted);
+typedef _MuteDart = void Function(int muted);
 typedef _GetIntNative = Int32 Function();
 typedef _GetIntDart = int Function();
 typedef _PreviewNoteNative = Void Function(Int32 key, Int32 vel);
@@ -99,6 +101,7 @@ class NativeAudioEngine {
         .lookupFunction<_LiveNoteOnNative, _LiveNoteOnDart>('mw_live_note_on');
     _liveNoteOff = _lib.lookupFunction<_LiveNoteOffNative, _LiveNoteOffDart>(
         'mw_live_note_off');
+    _setMutedFn = _lib.lookupFunction<_MuteNative, _MuteDart>('mw_set_muted');
   }
 
   final DynamicLibrary _lib;
@@ -125,6 +128,7 @@ class NativeAudioEngine {
   late final _PreviewNoteDart _previewNote;
   late final _LiveNoteOnDart _liveNoteOn;
   late final _LiveNoteOffDart _liveNoteOff;
+  late final _MuteDart _setMutedFn;
 
   /// 从 exe 同目录加载 native DLL；失败返回 null（调用方回退到模拟时钟）。
   static NativeAudioEngine? tryOpen() {
@@ -253,6 +257,13 @@ class NativeAudioEngine {
   void pause() => _pause();
   void seek(double seconds) => _seek(seconds);
   void setRate(double rate) => _setRateFn(rate);
+
+  /// 静音输出（位置仍照常推进）——练习模式用。
+  void setMuted(bool muted) {
+    try {
+      _setMutedFn(muted ? 1 : 0);
+    } catch (_) {}
+  }
 
   /// 预览单个音符（单击选中 / 悬浮放下时）—— 暂停时也可发声，不改变播放位置。
   void previewNote(int key, {int velocity = 100}) {

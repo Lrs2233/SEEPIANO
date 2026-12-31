@@ -19,13 +19,10 @@ import '../core/hand_assign/hand_assigner.dart';
 import '../core/hand_assign/hands_sidecar.dart';
 import '../core/midi/midi_export.dart';
 import '../core/midi/midi_input.dart';
-import '../core/midi/smf_types.dart';
-import '../core/midi/smf_writer.dart';
 import '../render/transport_clock.dart';
 import '../render/note_hit_test.dart';
 import '../render/waterfall_config.dart';
 import '../render/layout_strategy.dart';
-import '../render/recording_painter.dart';
 import '../render/waterfall_painter.dart';
 import '../render/wavy_progress_bar.dart';
 import 'android_files.dart';
@@ -73,13 +70,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   Timer? _midiPollTimer;
   bool _midiPollBusy = false;
   final Set<int> _midiPressedKeys = <int>{};
-  bool _recording = false;
-  final List<({double ms, int type, int key, int vel, int ch})> _recExtras = [];
-  DateTime? _recStart;
-  final List<RecordingNote> _recNotes = <RecordingNote>[];
-  final Map<int, RecordingNote> _recActive = <int, RecordingNote>{};
-  final ValueNotifier<double> _recElapsedMs = ValueNotifier<double>(0);
-  Timer? _recTimer;
 
   // —— 练习模式（电钢琴等待输入）——
   bool _practiceMode = false;
@@ -292,7 +282,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  /// 启动时恢复音色：上次保存的 SF2；没有保存 → 使用内置钢琴音色（CC0）。
+  /// 启动时恢复音色：上次保存的 SF2；没有保存 → 使用内置钢琴音色。
   void _applyInitialSf2(AppSettings v) {
     final engine = _engine;
     if (engine == null) return;
@@ -303,7 +293,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  /// 内置钢琴音色：FreePats Upright Piano KW Small（CC0，约 9 MB）。
+  /// 内置钢琴音色：Kawai SK EX Warm（约 96 MB）。
   Future<void> _loadBuiltinSf2(NativeAudioEngine engine) async {
     try {
       final path = await ensureBuiltinSf2File();
@@ -341,10 +331,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       unawaited(AndroidFileChannel.stopPlaybackService());
     }
     _midiPollTimer?.cancel();
-    _recTimer?.cancel();
     _practiceSettleTimer?.cancel();
+    _engine?.setMuted(false);
     unawaited(MidiInput.close());
-    _recElapsedMs.dispose();
     _doc.removeListener(_onDocChanged);
     SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
     _fillImage?.dispose();
@@ -1405,19 +1394,6 @@ class _PlayerScreenState extends State<PlayerScreen>
                               ),
                             ),
                           ),
-                        if (_recording)
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: CustomPaint(
-                                painter: RecordingPainter(
-                                  notes: _recNotes,
-                                  elapsedMs: _recElapsedMs,
-                                  config: config,
-                                  color: scheme.primary,
-                                ),
-                              ),
-                            ),
-                          ),
                         if (_boxSelecting &&
                             _boxStart != null &&
                             _boxNow != null)
@@ -1588,6 +1564,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           .showSnackBar(const SnackBar(content: Text('当前位置之后没有可练习的音符了')));
       return;
     }
+    _engine?.setMuted(true);
     _clock.play();
   }
 
@@ -1602,6 +1579,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _practiceGateTicks = <int>[];
       _practiceGateIdx = 0;
     });
+    _engine?.setMuted(false);
   }
 
   void _rebuildPracticeGates() {
@@ -1690,7 +1668,6 @@ class _PlayerScreenState extends State<PlayerScreen>
       mode == 1 ? '亮度' : (mode == 2 ? '数字' : '已关闭');
 
   String get _pianoMenuSubtitle {
-    if (_recording) return '录制中…';
     if (_practiceMode) return '练习中 · $_practiceHandLabel';
     if (_midiDeviceName != null) return '已连接 · $_midiDeviceName';
     return '未连接';
@@ -1799,10 +1776,6 @@ class _PlayerScreenState extends State<PlayerScreen>
             onPressed: () => Navigator.of(ctx).pop('practice'),
             child: Text(_practiceMode ? '退出练习模式' : '练习模式（双手 / 左手 / 右手）…'),
           ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(ctx).pop('record'),
-            child: Text(_recording ? '停止录制并保存 MIDI' : '录制 MIDI'),
-          ),
         ],
       ),
     );
@@ -1813,8 +1786,6 @@ class _PlayerScreenState extends State<PlayerScreen>
       await _showMidiConnectDialog();
     } else if (action == 'practice') {
       await _togglePracticeDialog();
-    } else if (action == 'record') {
-      _toggleRecording();
     }
   }
 
@@ -1978,7 +1949,6 @@ class _PlayerScreenState extends State<PlayerScreen>
         _midiPressedKeys.remove(e.key);
         changed = true;
       }
-      if (_recording) _recordMidiEvent(e);
     }
     if (changed && mounted) setState(() {});
   }
@@ -1992,161 +1962,6 @@ class _PlayerScreenState extends State<PlayerScreen>
       _midiDeviceName = null;
       _midiPressedKeys.clear();
     });
-  }
-
-  void _recordMidiEvent(MidiInputEvent e) {
-    final start = _recStart;
-    if (start == null) return;
-    final ms = DateTime.now().difference(start).inMicroseconds / 1000.0;
-    if (e.type == 1) {
-      final prev = _recActive[e.key];
-      if (prev != null) prev.endMs = ms; // 同一键重按：先结束前一个
-      final n = RecordingNote(key: e.key, startMs: ms, velocity: e.velocity);
-      _recNotes.add(n);
-      _recActive[e.key] = n;
-    } else if (e.type == 0) {
-      final n = _recActive.remove(e.key);
-      if (n != null) n.endMs = ms;
-    } else if (e.type >= 2) {
-      // CC（含 CC64 踏板）/ 弯音 / 音色切换等细节
-      _recExtras.add(
-          (ms: ms, type: e.type, key: e.key, vel: e.velocity, ch: e.channel));
-    }
-  }
-
-  void _toggleRecording() {
-    if (_recording) {
-      unawaited(_stopRecording());
-      return;
-    }
-    if (_midiDeviceName == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('请先连接电钢琴（⋮ → 连接电钢琴…）')));
-      return;
-    }
-    if (_clock.isPlaying) _clock.pause();
-    setState(() {
-      _recording = true;
-      _recStart = DateTime.now();
-      _recNotes.clear();
-      _recActive.clear();
-      _recExtras.clear();
-      _recElapsedMs.value = 0;
-    });
-    _recTimer?.cancel();
-    _recTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      final s = _recStart;
-      if (s == null) return;
-      _recElapsedMs.value =
-          DateTime.now().difference(s).inMicroseconds / 1000.0;
-    });
-  }
-
-  Future<void> _stopRecording() async {
-    _recTimer?.cancel();
-    _recTimer = null;
-    final start = _recStart;
-    if (start == null) return;
-    final endMs = DateTime.now().difference(start).inMicroseconds / 1000.0;
-    for (final n in _recActive.values) {
-      n.endMs ??= endMs;
-    }
-    _recActive.clear();
-    setState(() => _recording = false);
-    if (_recNotes.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('没有录到任何音符')));
-      return;
-    }
-    try {
-      final path = await _writeRecordedMidi(endMs);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('已保存录制 MIDI：$path')));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('保存失败：$e')));
-    }
-  }
-
-  Future<String> _writeRecordedMidi(double endMs) async {
-    const ppq = 480;
-    // 120 BPM：1 秒 = 2 拍 = 960 tick
-    const ticksPerMs = 960.0 / 1000.0;
-    final events = <MidiEvent>[];
-    // 速度 meta：500000 us/quarter = 120 BPM
-    events.add(MidiEvent(
-        tick: 0,
-        kind: MidiEventKind.meta,
-        metaType: 0x51,
-        metaData: const <int>[0x07, 0xA1, 0x20]));
-    for (final n in _recNotes) {
-      final t0 = (n.startMs * ticksPerMs).round();
-      var t1 = ((n.endMs ?? endMs) * ticksPerMs).round();
-      if (t1 <= t0) t1 = t0 + 1;
-      events.add(MidiEvent(
-          tick: t0,
-          kind: MidiEventKind.noteOn,
-          channel: 0,
-          note: n.key,
-          velocity: n.velocity));
-      events.add(MidiEvent(
-          tick: t1, kind: MidiEventKind.noteOff, channel: 0, note: n.key));
-    }
-    for (final x in _recExtras) {
-      final tick = (x.ms * ticksPerMs).round();
-      if (x.type == 2) {
-        events.add(MidiEvent(
-            tick: tick,
-            kind: MidiEventKind.controlChange,
-            channel: x.ch,
-            controlNumber: x.key,
-            controlValue: x.vel));
-      } else if (x.type == 3) {
-        events.add(MidiEvent(
-            tick: tick,
-            kind: MidiEventKind.pitchBend,
-            channel: x.ch,
-            pitchBend: x.key - 8192));
-      } else if (x.type == 4) {
-        events.add(MidiEvent(
-            tick: tick,
-            kind: MidiEventKind.programChange,
-            channel: x.ch,
-            program: x.key));
-      }
-    }
-    events.sort((a, b) => a.tick.compareTo(b.tick));
-    events.add(MidiEvent(
-        tick: (endMs * ticksPerMs).round() + 1,
-        kind: MidiEventKind.meta,
-        metaType: 0x2F,
-        metaData: const <int>[]));
-    final file = MidiFile(
-        format: 0, ppq: ppq, tracks: <MidiTrack>[MidiTrack(events: events)]);
-    final bytes = encodeMidiFile(file);
-
-    String dir;
-    if (Platform.isAndroid) {
-      final base = await AndroidFileChannel.recordingsDir();
-      dir = base ?? '${Directory.systemTemp.path}/recordings';
-    } else {
-      final home = Platform.environment['USERPROFILE'] ??
-          Platform.environment['HOME'] ??
-          '';
-      dir = home.isEmpty
-          ? '${Directory.current.path}/recordings'
-          : '$home${Platform.pathSeparator}Documents${Platform.pathSeparator}SEEPIANO';
-    }
-    await Directory(dir).create(recursive: true);
-    final t = DateTime.now();
-    String two(int v) => v.toString().padLeft(2, '0');
-    final name =
-        'seepiano_${t.year}${two(t.month)}${two(t.day)}_${two(t.hour)}${two(t.minute)}${two(t.second)}.mid';
-    final path = '$dir${Platform.pathSeparator}$name';
-    await File(path).writeAsBytes(bytes);
-    return path;
   }
 
   Widget _buildTopBar(BuildContext context, SettingsController settings) {

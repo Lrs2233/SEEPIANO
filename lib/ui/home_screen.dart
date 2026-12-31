@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/settings.dart';
@@ -51,6 +52,26 @@ class HomeScreen extends StatelessWidget {
     } on FileSystemException catch (e) {
       if (!context.mounted) return;
       _showError(context, '读取文件失败', e.message);
+    }
+  }
+
+  static const String _builtinSongAsset = 'assets/songs/otoha_nihon_fukei.mid';
+
+  /// 打开内置曲目（触手猴《少女所见的日本原风景》，打包在 asset 里）。
+  Future<void> _openBuiltin(BuildContext context) async {
+    if (!context.mounted) return;
+    try {
+      final data = await rootBundle.load(_builtinSongAsset);
+      final bytes =
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final song = await loadSongAsync(bytes);
+      if (!context.mounted) return;
+      await Navigator.of(context).push(
+        sharedAxisRoute<void>(builder: (_) => PlayerScreen(song: song)),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      _showError(context, '内置曲目加载失败', '$e');
     }
   }
 
@@ -117,58 +138,78 @@ class HomeScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     Expanded(
-                      child: AnimatedSwitcher(
-                        duration: AppMotion.medium2,
-                        child: recent.isEmpty
-                            ? Center(
-                                key: const ValueKey<String>('empty'),
-                                child: Icon(
-                                  Icons.piano_rounded,
-                                  size: 96,
-                                  color: scheme.primary.withValues(alpha: 0.35),
+                      child: ListView(
+                        key: const ValueKey<String>('recent'),
+                        padding: EdgeInsets.zero,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+                            child: Text(
+                              '曲目',
+                              style: text.headlineSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Material(
+                              color: scheme.surfaceContainerHigh,
+                              borderRadius: BorderRadius.circular(20),
+                              child: ListTile(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(20),
                                 ),
-                              )
-                            : ListView(
-                                key: const ValueKey<String>('recent'),
-                                padding: EdgeInsets.zero,
-                                children: [
-                                  Padding(
-                                    padding:
-                                        const EdgeInsets.fromLTRB(4, 0, 4, 10),
-                                    child: Text(
-                                      '最近播放',
-                                      style: text.headlineSmall?.copyWith(
-                                          fontWeight: FontWeight.w700),
-                                    ),
-                                  ),
-                                  for (final p in recent)
-                                    Padding(
-                                      padding: const EdgeInsets.only(bottom: 8),
-                                      child: Material(
-                                        color: scheme.surfaceContainerHigh,
-                                        borderRadius: BorderRadius.circular(20),
-                                        child: ListTile(
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                                BorderRadius.circular(20),
-                                          ),
-                                          leading: Icon(
-                                              Icons.music_note_rounded,
-                                              color: scheme.primary),
-                                          title: Text(
-                                            _fileName(p),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: text.titleMedium,
-                                          ),
-                                          trailing: const Icon(
-                                              Icons.chevron_right_rounded),
-                                          onTap: () => _openPath(context, p),
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                                leading: Icon(Icons.auto_awesome_rounded,
+                                    color: scheme.primary),
+                                title: Text(
+                                  '少女所见的日本原风景',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: text.titleMedium,
+                                ),
+                                subtitle: const Text('触手猴 · 自带曲目'),
+                                trailing:
+                                    const Icon(Icons.chevron_right_rounded),
+                                onTap: () => _openBuiltin(context),
                               ),
+                            ),
+                          ),
+                          if (recent.isNotEmpty) ...[
+                            const SizedBox(height: 18),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+                              child: Text(
+                                '最近播放',
+                                style: text.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            for (final p in recent)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Material(
+                                  color: scheme.surfaceContainerHigh,
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: ListTile(
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    leading: Icon(Icons.music_note_rounded,
+                                        color: scheme.primary),
+                                    title: Text(
+                                      _fileName(p),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: text.titleMedium,
+                                    ),
+                                    trailing:
+                                        const Icon(Icons.chevron_right_rounded),
+                                    onTap: () => _openPath(context, p),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ],
                       ),
                     ),
                     const SizedBox(height: 12),

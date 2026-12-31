@@ -79,6 +79,8 @@ static void mw_limiter_process(float* out, int frames);
 
 /* 电钢琴实时弹奏（live note）：暂停状态下的发声开关 */
 static int g_live_active = 0;
+/* 练习模式静音：位置照常推进、事件照常推进，但输出全零（完全不出声）。 */
+static int g_muted = 0;
 
 static void mw_lock(void) {
     if (g.mutex_ready) ma_mutex_lock(&g.mutex);
@@ -274,6 +276,7 @@ static void mw_data_callback(ma_device* device, void* output, const void* input,
                              : mw_any_placeholder_voice();
             if (!any) g_live_active = 0;
         }
+        if (g_muted) memset(out, 0, (size_t)frame_count * 2 * sizeof(float));
         mw_unlock();
         return;
     }
@@ -312,6 +315,7 @@ static void mw_data_callback(ma_device* device, void* output, const void* input,
         g.position = g.duration;
         g.playing = 0;
     }
+    if (g_muted) memset(out, 0, (size_t)frame_count * 2 * sizeof(float));
     mw_unlock();
 }
 
@@ -525,6 +529,12 @@ MW_EXPORT void mw_preview_note(int key, int vel) {
 }
 
 /* ---------------- 电钢琴实时弹奏（live note） ---------------- */
+
+MW_EXPORT void mw_set_muted(int muted) {
+    mw_lock();
+    g_muted = muted ? 1 : 0;
+    mw_unlock();
+}
 
 MW_EXPORT void mw_live_note_on(int key, int vel) {
     if (key < 0 || key > 127) return;
