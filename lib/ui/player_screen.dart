@@ -79,6 +79,18 @@ class _PlayerScreenState extends State<PlayerScreen>
   final Map<int, RecordingNote> _recActive = <int, RecordingNote>{};
   final ValueNotifier<double> _recElapsedMs = ValueNotifier<double>(0);
   Timer? _recTimer;
+
+  // —— 练习模式（电钢琴等待输入）——
+  bool _practiceMode = false;
+  int _practiceHand = 0; // 0 双手, 1 左手(轨道A / track 0), 2 右手(轨道B / track 1)
+  bool _practiceAwaiting = false;
+  final Set<int> _practiceSkipped = <int>{};
+  List<int> _practiceGateTicks = <int>[];
+  int _practiceGateIdx = 0;
+  final Map<int, int> _practiceGateExpected = <int, int>{};
+
+  /// 编辑 / 练习模式下，音符可拖拽（练习里拖走=跳过这个音）。
+  bool get _noteEditGestures => _editMode || _practiceMode;
   int _dragOrigTickOn = 0;
   int _dragOrigTickOff = 0;
   int _dragOrigKey = 0;
@@ -127,6 +139,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _doc.addListener(_onDocChanged);
     _clock = _createClock();
     _clock.addListener(_onClockPlayState);
+    _clock.addListener(_onPracticeTick);
     SchedulerBinding.instance.addTimingsCallback(_onFrameTimings);
     _noteFx = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 260));
@@ -322,6 +335,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
     _clock.removeListener(_onClockPlayState);
+    _clock.removeListener(_onPracticeTick);
     if (Platform.isAndroid && _serviceRunning) {
       _serviceRunning = false;
       unawaited(AndroidFileChannel.stopPlaybackService());
@@ -598,6 +612,19 @@ class _PlayerScreenState extends State<PlayerScreen>
         } on ArgumentError {
           // 非法目标（理论上已 clamp）→ 保持原样
         }
+      }
+    }
+    final dragChanged = newOn != _dragOrigTickOn ||
+        newOff != _dragOrigTickOff ||
+        newKey != _dragOrigKey;
+    if (_practiceMode && dragChanged) {
+      // 练习模式：拖走的音符本场跳过，不再卡在命中线
+      _practiceSkipped.add(n.id);
+      _practiceGateExpected.remove(n.id);
+      if (_practiceAwaiting && _practiceGateExpected.isEmpty) {
+        _practiceGateComplete();
+      } else if (!_practiceAwaiting) {
+        _rebuildPracticeGates();
       }
     }
     _dragNote = null;
@@ -1254,22 +1281,27 @@ class _PlayerScreenState extends State<PlayerScreen>
                         : null,
                     onDoubleTap: _editMode
                         ? () => _onEditDoubleTap(viewSize, config)
-                        : (_noteAdjustMode ? null : _togglePlay),
-                    onLongPressStart: _editMode
+                        : ((_noteAdjustMode || _practiceMode)
+                            ? null
+                            : _togglePlay),
+                    onLongPressStart: _noteEditGestures
                         ? (d) => _onNoteLongPressStart(d, viewSize, config)
                         : null,
-                    onLongPressMoveUpdate: _editMode
+                    onLongPressMoveUpdate: _noteEditGestures
                         ? (d) => _onNoteLongPressMove(d, viewSize, config)
                         : null,
-                    onLongPressEnd:
-                        _editMode ? (d) => _onNoteLongPressEnd(d) : null,
-                    onPanStart: _editMode
+                    onLongPressEnd: _noteEditGestures
+                        ? (d) => _onNoteLongPressEnd(d)
+                        : null,
+                    onPanStart: _noteEditGestures
                         ? (d) => _beginDrag(d, viewSize, config)
                         : (d) => _beginPan(d),
-                    onPanUpdate: _editMode
+                    onPanUpdate: _noteEditGestures
                         ? (d) => _updateDrag(d, viewSize, config)
                         : (d) => _updatePan(d, viewSize),
-                    onPanEnd: _editMode ? (_) => _endDrag() : (_) => _endPan(),
+                    onPanEnd: _noteEditGestures
+                        ? (_) => _endDrag()
+                        : (_) => _endPan(),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -1333,6 +1365,26 @@ class _PlayerScreenState extends State<PlayerScreen>
                               tooltip: '添加音符',
                               onPressed: _addInitialNote,
                               child: const Icon(Icons.add_rounded),
+                            ),
+                          ),
+                        if (_practiceMode)
+                          Positioned(
+                            top: 8,
+                            left: 0,
+                            right: 0,
+                            child: Center(
+                              child: Material(
+                                elevation: 4,
+                                borderRadius: BorderRadius.circular(24),
+                                color: scheme.surfaceContainerHigh,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 8),
+                                  child: Text(_practiceAwaiting
+                                      ? '练习 · $_practiceHandLabel · 请弹：${_practiceExpectedNames()}'
+                                      : '练习 · $_practiceHandLabel'),
+                                ),
+                              ),
                             ),
                           ),
                         if (_recording)
@@ -1451,6 +1503,150 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// 顶部控制区（全部控件在最上方；下面整块留给瀑布流）。
   // ---------------- 电钢琴 MIDI 输入 / 录制 ----------------
 
+  // ---------------- 练习模式（电钢琴等待输入） ----------------
+
+  bool _practiceGateFor(Note n) {
+    if (_practiceHand == 1) return n.track == 0; // 左手 = 轨道A
+    if (_practiceHand == 2) return n.track == 1; // 右手 = 轨道B
+    return true;
+  }
+
+  String get _practiceHandLabel =>
+      _practiceHand == 1 ? '左手' : (_practiceHand == 2 ? '右手' : '双手');
+
+  String _practiceExpectedNames() {
+    final keys = _practiceGateExpected.values.toSet().toList()..sort();
+    return keys.map(_noteName).join(' / ');
+  }
+
+  Future<void> _togglePracticeDialog() async {
+    if (_practiceMode) {
+      _stopPractice();
+      return;
+    }
+    if (_midiDeviceName == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请先连接电钢琴（⋮ → 连接电钢琴…）')));
+      return;
+    }
+    final choice = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('练习模式：练哪只手？'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(0),
+            child: const Text('双手'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(1),
+            child: const Text('左手（轨道A）'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop(2),
+            child: const Text('右手（轨道B）'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    _startPractice(choice);
+  }
+
+  void _startPractice(int hand) {
+    if (_clock.isPlaying) _clock.pause();
+    setState(() {
+      _practiceMode = true;
+      _practiceHand = hand;
+      _practiceSkipped.clear();
+      _practiceAwaiting = false;
+      _practiceGateExpected.clear();
+    });
+    _rebuildPracticeGates();
+    if (_practiceGateIdx >= _practiceGateTicks.length) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('当前位置之后没有可练习的音符了')));
+      return;
+    }
+    _clock.play();
+  }
+
+  void _stopPractice() {
+    setState(() {
+      _practiceMode = false;
+      _practiceAwaiting = false;
+      _practiceGateExpected.clear();
+      _practiceGateTicks = <int>[];
+      _practiceGateIdx = 0;
+    });
+  }
+
+  void _rebuildPracticeGates() {
+    final ticks = <int>{};
+    for (final n in widget.song.notes) {
+      if (!_practiceGateFor(n)) continue;
+      if (_practiceSkipped.contains(n.id)) continue;
+      ticks.add(n.tickOn);
+    }
+    final sorted = ticks.toList()..sort();
+    _practiceGateTicks = sorted;
+    final nowTick = widget.song.tempoMap.secondsToTick(_clock.positionSeconds);
+    var i = sorted.indexWhere((t) => t >= nowTick - 1);
+    if (i < 0) i = sorted.length;
+    _practiceGateIdx = i;
+  }
+
+  /// 每帧（时钟通知）检查：下一个"该练的"音符是否已经落到命中线 → 停住等按键。
+  void _onPracticeTick() {
+    if (!_practiceMode || _practiceAwaiting) return;
+    if (!_clock.isPlaying) return;
+    if (_practiceGateIdx >= _practiceGateTicks.length) return;
+    final tempo = widget.song.tempoMap;
+    final gateTick = _practiceGateTicks[_practiceGateIdx];
+    final gateSec = tempo.tickToSeconds(gateTick);
+    if (_clock.positionSeconds < gateSec - 0.015) return;
+    _clock.pause();
+    _clock.seek(gateSec);
+    final expected = <int, int>{};
+    for (final n in widget.song.notes) {
+      if (n.tickOn == gateTick &&
+          _practiceGateFor(n) &&
+          !_practiceSkipped.contains(n.id)) {
+        expected[n.id] = n.key;
+      }
+    }
+    setState(() {
+      _practiceGateExpected
+        ..clear()
+        ..addAll(expected);
+      _practiceAwaiting = true;
+    });
+    if (expected.isEmpty) _practiceGateComplete();
+  }
+
+  void _practiceOnKey(int key) {
+    final ids = <int>[];
+    _practiceGateExpected.forEach((id, k) {
+      if (k == key) ids.add(id);
+    });
+    if (ids.isEmpty) return;
+    setState(() {
+      for (final id in ids) {
+        _practiceGateExpected.remove(id);
+      }
+    });
+    if (_practiceGateExpected.isEmpty) _practiceGateComplete();
+  }
+
+  void _practiceGateComplete() {
+    setState(() {
+      _practiceAwaiting = false;
+      _practiceGateExpected.clear();
+      _practiceGateIdx++;
+    });
+    if (_practiceMode && !_clock.isPlaying) _clock.play();
+  }
+
   Future<void> _showMidiConnectDialog() async {
     if (!MidiInput.supported) {
       ScaffoldMessenger.of(context)
@@ -1567,15 +1763,14 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _handleMidiEvents(List<MidiInputEvent> events) {
-    final engine = _engine;
     var changed = false;
     for (final e in events) {
       if (e.type == 1) {
-        engine?.liveNoteOn(e.key, velocity: e.velocity);
+        // 电钢的 MIDI 只用于练习判定 / 录制 —— 绝不让软件代替电钢发声
         _midiPressedKeys.add(e.key);
         changed = true;
+        if (_practiceMode && _practiceAwaiting) _practiceOnKey(e.key);
       } else if (e.type == 0) {
-        engine?.liveNoteOff(e.key);
         _midiPressedKeys.remove(e.key);
         changed = true;
       }
@@ -1589,9 +1784,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     _midiPollTimer = null;
     await MidiInput.close();
     if (!mounted) return;
-    for (final k in _midiPressedKeys.toList()) {
-      _engine?.liveNoteOff(k);
-    }
     setState(() {
       _midiDeviceName = null;
       _midiPressedKeys.clear();
@@ -1857,6 +2049,8 @@ class _PlayerScreenState extends State<PlayerScreen>
               cur.copyWith(velocityMode: cur.velocityMode == 2 ? 0 : 2));
         } else if (value == 'midi') {
           unawaited(_showMidiConnectDialog());
+        } else if (value == 'practice') {
+          unawaited(_togglePracticeDialog());
         } else if (value == 'record') {
           _toggleRecording();
         } else if (value == 'adjust') {
@@ -1903,6 +2097,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         PopupMenuItem<String>(
           value: 'record',
           child: Text(_recording ? '停止录制并保存 MIDI' : '录制 MIDI（电钢琴）'),
+        ),
+        PopupMenuItem<String>(
+          value: 'practice',
+          child: Text(_practiceMode ? '退出练习模式' : '练习模式（电钢琴）…'),
         ),
         PopupMenuItem<String>(
           value: 'adjust',
