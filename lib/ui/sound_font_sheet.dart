@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/settings.dart';
-import '../audio/builtin_soundfont.dart';
 import '../audio/native_audio_engine.dart';
 import 'file_pick.dart';
 
@@ -22,7 +21,7 @@ Future<void> showSoundFontSheet(
 }
 
 /// 音色 / SF2 管理：选择 SF2 文件、历史 SF2 快速切换、preset(bank/program) 列表、
-/// 回到内置钢琴（Kawai SK EX Warm）。
+/// 回到默认的合成占位音色。
 class SoundFontSheet extends StatefulWidget {
   const SoundFontSheet(
       {super.key, required this.engine, required this.settings});
@@ -120,7 +119,7 @@ class _SoundFontSheetState extends State<SoundFontSheet> {
     setState(() {});
   }
 
-  /// 回到内置钢琴音色（清空自定义 sf2Path 并用 asset 里的 CC0 SF2 重新加载）。
+  /// 回到默认的合成占位音色（卸载 SF2）。
   Future<void> _useBuiltin() async {
     final engine = widget.engine;
     if (engine == null) return;
@@ -131,20 +130,18 @@ class _SoundFontSheetState extends State<SoundFontSheet> {
       _error = null;
     });
     try {
-      final path = await ensureBuiltinSf2File();
-      final rc = await engine.loadSf2InBackground(path);
+      engine.unloadSf2();
       if (!mounted) return;
-      if (rc > 0) engine.selectPreset(0);
       setState(() {
         _busy = false;
         _presets = engine.hasFont ? engine.presets() : const <PresetInfo>[];
-        _error = rc > 0 ? null : '内置钢琴音色加载失败';
+        _error = null;
       });
     } catch (_) {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = '内置钢琴音色加载失败';
+          _error = '切换占位音色失败';
         });
       }
     }
@@ -160,7 +157,7 @@ class _SoundFontSheetState extends State<SoundFontSheet> {
     final path = widget.settings.value.sf2Path;
     final history = widget.settings.value.sf2History;
     final currentLabel = path.isEmpty
-        ? '内置钢琴（Kawai SK EX Warm）'
+        ? '合成占位音色'
         : '${path.split(Platform.pathSeparator).last} · preset $selected';
 
     return SafeArea(
@@ -184,7 +181,7 @@ class _SoundFontSheetState extends State<SoundFontSheet> {
                     ? '当前环境未找到原生音频引擎（开发/测试模式），无法加载音色。'
                     : hasFont
                         ? '当前：$currentLabel'
-                        : '当前：占位音色（未加载 SF2）',
+                        : '当前：合成占位音色（未加载 SF2）',
                 style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
               ),
               const SizedBox(height: 10),
@@ -197,11 +194,11 @@ class _SoundFontSheetState extends State<SoundFontSheet> {
                     icon: const Icon(Icons.folder_open_rounded),
                     label: const Text('选择 SF2 文件…'),
                   ),
-                  if (hasFont && path.isNotEmpty)
+                  if (hasFont)
                     OutlinedButton(
                       key: const Key('usePlaceholderButton'),
                       onPressed: _busy ? null : _useBuiltin,
-                      child: const Text('内置钢琴（默认）'),
+                      child: const Text('使用合成占位音色'),
                     ),
                 ],
               ),
@@ -270,7 +267,7 @@ class _SoundFontSheetState extends State<SoundFontSheet> {
                 Expanded(
                   child: Center(
                     child: Text(
-                      '尚未导入 SF2：正在使用占位音色。\n选择 .sf2 文件后可在此切换 preset/bank。',
+                      '尚未导入 SF2：正在使用合成占位音色。\n选择 .sf2 文件后可在此切换 preset/bank。',
                       textAlign: TextAlign.center,
                       style: text.bodySmall
                           ?.copyWith(color: scheme.onSurfaceVariant),

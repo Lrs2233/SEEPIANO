@@ -10,7 +10,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/settings.dart';
 import '../audio/audio_clock.dart';
-import '../audio/builtin_soundfont.dart';
 import '../audio/native_audio_engine.dart';
 import '../core/document/song.dart';
 import '../core/document/edit_commands.dart';
@@ -299,22 +298,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     final engine = _engine;
     if (engine == null) return;
     if (v.sf2Path.isEmpty) {
-      unawaited(_loadBuiltinSf2(engine));
+      // 默认音色 = 极小的合成占位音源（不加载任何 SF2 资源）
+      try {
+        engine.unloadSf2();
+      } catch (_) {}
+      setState(() {});
     } else {
       unawaited(_loadInitialSf2(engine, v));
-    }
-  }
-
-  /// 内置钢琴音色：Kawai SK EX Warm（约 96 MB）。
-  Future<void> _loadBuiltinSf2(NativeAudioEngine engine) async {
-    try {
-      final path = await ensureBuiltinSf2File();
-      final rc = await engine.loadSf2InBackground(path);
-      if (!mounted) return;
-      if (rc > 0) engine.selectPreset(0);
-      setState(() {});
-    } catch (_) {
-      // 失败则保持占位音色
     }
   }
 

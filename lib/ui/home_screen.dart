@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/settings.dart';
@@ -52,26 +51,6 @@ class HomeScreen extends StatelessWidget {
     } on FileSystemException catch (e) {
       if (!context.mounted) return;
       _showError(context, '读取文件失败', e.message);
-    }
-  }
-
-  static const String _builtinSongAsset = 'assets/songs/otoha_nihon_fukei.mid';
-
-  /// 打开内置曲目（触手猴《少女所见的日本原风景》，打包在 asset 里）。
-  Future<void> _openBuiltin(BuildContext context) async {
-    if (!context.mounted) return;
-    try {
-      final data = await rootBundle.load(_builtinSongAsset);
-      final bytes =
-          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-      final song = await loadSongAsync(bytes);
-      if (!context.mounted) return;
-      await Navigator.of(context).push(
-        sharedAxisRoute<void>(builder: (_) => PlayerScreen(song: song)),
-      );
-    } catch (e) {
-      if (!context.mounted) return;
-      _showError(context, '内置曲目加载失败', '$e');
     }
   }
 
@@ -148,30 +127,6 @@ class HomeScreen extends StatelessWidget {
                               '曲目',
                               style: text.headlineSmall
                                   ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Material(
-                              color: scheme.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(20),
-                              child: ListTile(
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                leading: Icon(Icons.auto_awesome_rounded,
-                                    color: scheme.primary),
-                                title: Text(
-                                  '少女所见的日本原风景',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: text.titleMedium,
-                                ),
-                                subtitle: const Text('触手猴 · 自带曲目'),
-                                trailing:
-                                    const Icon(Icons.chevron_right_rounded),
-                                onTap: () => _openBuiltin(context),
-                              ),
                             ),
                           ),
                           if (recent.isNotEmpty) ...[

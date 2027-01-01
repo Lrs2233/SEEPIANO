@@ -36,7 +36,9 @@ class _RecordingPageState extends State<RecordingPage>
   final ValueNotifier<double> _elapsedMs = ValueNotifier<double>(0);
   final Set<int> _pressedKeys = <int>{};
   bool _recording = false;
-  DateTime? _recStart;
+  double _recBaseMs = 0;
+  double _stageHitPx = 0;
+  double _stagePps = 150;
   late final Ticker _ticker;
   Timer? _pollTimer;
   bool _pollBusy = false;
@@ -47,12 +49,19 @@ class _RecordingPageState extends State<RecordingPage>
   void initState() {
     super.initState();
     _ticker = createTicker(_onTick);
+    _ticker.start(); // 一直跑：空闲时也要让弹下的音符往上冒
   }
 
   /// vsync 每帧回调：驱动逆向瀑布动画（只更新 elapsedMs，不 setState 重建页面）。
+  /// 空闲预览时：音符飘出视野（底边越过屏幕上方）就从列表销毁，不记录、不保留。
   void _onTick(Duration elapsed) {
-    if (!_recording) return;
-    _elapsedMs.value = elapsed.inMicroseconds / 1000.0;
+    final t = elapsed.inMicroseconds / 1000.0;
+    _elapsedMs.value = t;
+    if (!_recording && _pendingEndMs == null && _notes.isNotEmpty) {
+      final pps = _stagePps > 0 ? _stagePps : 150.0;
+      final limitMs = _stageHitPx > 0 ? _stageHitPx / pps * 1000.0 : 4000.0;
+      _notes.removeWhere((n) => n.endMs != null && t - n.endMs! > limitMs);
+    }
   }
 
   @override
@@ -146,7 +155,7 @@ class _RecordingPageState extends State<RecordingPage>
           _pressedKeys.remove(e.key);
           changed = true;
         }
-        if (_recording) _recordEvent(e);
+        if (_recording || _pendingEndMs == null) _recordEvent(e);
       }
       if (changed && mounted) setState(() {});
     } finally {
@@ -157,9 +166,8 @@ class _RecordingPageState extends State<RecordingPage>
   // ---------------- 录制 ----------------
 
   void _recordEvent(MidiInputEvent e) {
-    final start = _recStart;
-    if (start == null) return;
-    final ms = DateTime.now().difference(start).inMicroseconds / 1000.0;
+    // 页面时间（毫秒，自进入本页起）——录制/空闲预览共用同一时间轴
+    final ms = _elapsedMs.value;
     if (e.type == 1) {
       final prev = _active[e.key];
       if (prev != null) prev.endMs = ms; // 同一键重按：先结束前一个
@@ -169,8 +177,8 @@ class _RecordingPageState extends State<RecordingPage>
     } else if (e.type == 0) {
       final n = _active.remove(e.key);
       if (n != null) n.endMs = ms;
-    } else if (e.type >= 2) {
-      // CC（含 CC64 踏板）/ 弯音 / 音色切换等细节
+    } else if (e.type >= 2 && _recording) {
+      // CC（含 CC64 踏板）/ 弯音 / 音色切换等细节（仅录制时记录）
       _extras.add(
           (ms: ms, type: e.type, key: e.key, vel: e.velocity, ch: e.channel));
     }
@@ -178,31 +186,25 @@ class _RecordingPageState extends State<RecordingPage>
 
   void _startRecording() {
     if (_deviceName == null) return;
-    _ticker.stop();
     setState(() {
       _recording = true;
       _pendingEndMs = null;
-      _recStart = DateTime.now();
-      _notes.clear();
+      _recBaseMs = _elapsedMs.value; // 录制起点（页面时间）
+      _notes.clear(); // 丢掉空闲预览的音符，开始正式记录
       _active.clear();
       _extras.clear();
-      _elapsedMs.value = 0;
     });
-    _ticker.start();
   }
 
   Future<void> _stopRecording() async {
-    _ticker.stop();
-    final start = _recStart;
-    if (start == null) return;
-    final endMs = DateTime.now().difference(start).inMicroseconds / 1000.0;
+    final endAbsMs = _elapsedMs.value;
     for (final n in _active.values) {
-      n.endMs ??= endMs;
+      n.endMs ??= endAbsMs;
     }
     _active.clear();
     setState(() {
       _recording = false;
-      _pendingEndMs = endMs;
+      _pendingEndMs = endAbsMs - _recBaseMs; // 时长（毫秒）
     });
     if (_notes.isEmpty) {
       _pendingEndMs = null;
@@ -294,9 +296,11 @@ class _RecordingPageState extends State<RecordingPage>
         kind: MidiEventKind.meta,
         metaType: 0x51,
         metaData: const <int>[0x07, 0xA1, 0x20]));
+    final base = _recBaseMs;
+    final endAbs = base + endMs;
     for (final n in _notes) {
-      final t0 = (n.startMs * ticksPerMs).round();
-      var t1 = ((n.endMs ?? endMs) * ticksPerMs).round();
+      final t0 = ((n.startMs - base) * ticksPerMs).round();
+      var t1 = (((n.endMs ?? endAbs) - base) * ticksPerMs).round();
       if (t1 <= t0) t1 = t0 + 1;
       events.add(MidiEvent(
           tick: t0,
@@ -308,7 +312,7 @@ class _RecordingPageState extends State<RecordingPage>
           tick: t1, kind: MidiEventKind.noteOff, channel: 0, note: n.key));
     }
     for (final x in _extras) {
-      final tick = (x.ms * ticksPerMs).round();
+      final tick = ((x.ms - base) * ticksPerMs).round();
       if (x.type == 2) {
         events.add(MidiEvent(
             tick: tick,
@@ -553,7 +557,16 @@ class _RecordingPageState extends State<RecordingPage>
                       ),
                     ),
                   )
-                : stage,
+                : LayoutBuilder(builder: (context, constraints) {
+                    // 记录命中线位置 —— 空闲预览时判断音符是否飘出视野（销毁阈值）
+                    if (constraints.maxWidth > 0 && constraints.maxHeight > 0) {
+                      _stageHitPx = const VerticalLayout().hitLine(
+                          Size(constraints.maxWidth, constraints.maxHeight),
+                          config);
+                      _stagePps = config.pixelsPerSecond;
+                    }
+                    return stage;
+                  }),
           ),
           SafeArea(
             top: false,

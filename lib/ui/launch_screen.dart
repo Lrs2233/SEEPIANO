@@ -1,11 +1,9 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../audio/builtin_soundfont.dart';
-import '../core/song_loader.dart';
+import '../core/demo/demo_song.dart';
 import '../render/appearance.dart';
 import '../render/waterfall_config.dart';
 import '../render/waterfall_painter.dart';
@@ -40,24 +38,14 @@ class _LaunchScreenState extends State<LaunchScreen>
 
   Future<void> _run() async {
     final sw = Stopwatch()..start();
-    var first = false;
-    try {
-      first = !await isBuiltinSf2Ready();
-    } catch (_) {}
     if (!mounted) return;
-    final total =
-        first ? LaunchScreen.firstRunDuration : LaunchScreen.warmRunDuration;
+    const total = LaunchScreen.warmRunDuration;
     setState(() {
-      _firstRun = first;
-      _status = first ? '首次启动 · 正在准备温暖的钢琴音色…' : '正在准备…';
+      _firstRun = false;
+      _status = '正在准备…';
     });
     _anim.duration = total;
     _anim.forward(from: 0);
-
-    // 一次性开销：把 96MB 的内置 SF2 从 asset 解到临时文件（已解过则瞬间返回）。
-    try {
-      await ensureBuiltinSf2File();
-    } catch (_) {}
 
     // 再预热一遍真实瀑布流的离屏绘制（带光晕）：把 GPU shader / 光栅化缓存也做好。
     try {
@@ -76,9 +64,7 @@ class _LaunchScreenState extends State<LaunchScreen>
   Future<void> _warmUpWaterfallPaint() async {
     if (!mounted) return;
     final size = MediaQuery.of(context).size;
-    final data = await rootBundle.load('assets/songs/otoha_nihon_fukei.mid');
-    final song = await loadSongAsync(
-        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    final song = buildDemoSong();
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     for (final frac in <double>[0.2, 0.45, 0.7]) {
