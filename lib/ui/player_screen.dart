@@ -1417,6 +1417,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                               showFingering: v.showFingering,
                               velocityMode: v.velocityMode,
                               inputPressedKeys: _midiPressedKeys,
+                              practiceHintKeys:
+                                  _practiceMode && _practiceAwaiting
+                                      ? _practiceGateExpected.values.toSet()
+                                      : null,
                               fingerBadgeColor: scheme.primary,
                               fingerTextColor: scheme.onPrimary,
                               selectedNoteId:

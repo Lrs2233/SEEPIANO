@@ -41,6 +41,7 @@ class WaterfallPainter extends CustomPainter {
     this.liftedNoteId,
     this.multiSelectedIds,
     this.inputPressedKeys,
+    this.practiceHintKeys,
     this.fxNoteId,
     this.fxFromColor,
     this.fxProgress = 1.0,
@@ -77,6 +78,9 @@ class WaterfallPainter extends CustomPainter {
 
   /// 电钢琴正在按下的键（外部 MIDI 输入）——键盘高亮用。
   final Set<int>? inputPressedKeys;
+
+  /// 练习模式等待按键时，「这组和弦该按哪些键」的提示高亮（整组 expected 的键）。
+  final Set<int>? practiceHintKeys;
 
   /// 编辑过渡效果：染色（fxFromColor → 当前色，fxProgress 0..1）/ 删除（缩小）
   final int? fxNoteId;
@@ -129,6 +133,15 @@ class WaterfallPainter extends CustomPainter {
     final ext = inputPressedKeys;
     if (ext != null) {
       for (final k in ext) {
+        pressedColors[k] = defaultNoteColors.isNotEmpty
+            ? defaultNoteColors[0]
+            : const Color(0xFF6750A4);
+      }
+    }
+    // 练习等待按键：整组 expected 的键全部点亮（30ms 和弦容差：a、b 一起亮）
+    final hint = practiceHintKeys;
+    if (hint != null) {
+      for (final k in hint) {
         pressedColors[k] = defaultNoteColors.isNotEmpty
             ? defaultNoteColors[0]
             : const Color(0xFF6750A4);
@@ -432,6 +445,7 @@ class WaterfallPainter extends CustomPainter {
       oldDelegate.editMode != editMode ||
       !setEquals(oldDelegate.multiSelectedIds, multiSelectedIds) ||
       !setEquals(oldDelegate.inputPressedKeys, inputPressedKeys) ||
+      !setEquals(oldDelegate.practiceHintKeys, practiceHintKeys) ||
       oldDelegate.showResizeHandle != showResizeHandle ||
       oldDelegate.appearance != appearance ||
       oldDelegate.fillImage != fillImage ||
