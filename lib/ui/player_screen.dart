@@ -19,6 +19,7 @@ import '../core/hand_assign/hand_assigner.dart';
 import '../core/hand_assign/hands_sidecar.dart';
 import '../core/midi/midi_export.dart';
 import '../core/midi/midi_input.dart';
+import '../core/practice/practice_tolerance.dart';
 import '../render/transport_clock.dart';
 import '../render/note_hit_test.dart';
 import '../render/waterfall_config.dart';
@@ -79,6 +80,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   List<int> _practiceGateTicks = <int>[];
   int _practiceGateIdx = 0;
   final Map<int, int> _practiceGateExpected = <int, int>{};
+
+  /// 最近一次按键时刻（毫秒时间戳）——输入侧 30ms 容差用。
+  final Map<int, int> _practiceLastKeyMs = <int, int>{};
   Timer? _practiceSettleTimer;
   bool _practiceSettling = false;
 
@@ -388,6 +392,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   /// 文档变更：音频排程立即更新（保持当前位置）+ 触发重绘。
   void _onDocChanged() {
     if (!mounted) return;
+    widget.song.invalidateVelocityRange();
     final engine = _engine;
     if (engine != null) {
       try {
@@ -981,7 +986,81 @@ class _PlayerScreenState extends State<PlayerScreen>
         _fxDelete = false;
       });
       _deleteSelectedNote();
+    } else if (action == 'velocity') {
+      await _editVelocityDialog(<Note>[note]);
     }
+  }
+
+  /// 编辑模式：输入 0–127 的绝对力度数值（不归一化）。
+  Future<void> _editVelocityDialog(List<Note> notes) async {
+    if (notes.isEmpty) return;
+    final ctrl = TextEditingController(text: '${notes.first.velocity}');
+    final value = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) {
+        String? error;
+        return StatefulBuilder(builder: (dialogContext, setDialogState) {
+          void submit() {
+            final t = int.tryParse(ctrl.text.trim());
+            if (t == null || t < 0 || t > 127) {
+              setDialogState(() => error = '请输入 0–127 之间的整数');
+              return;
+            }
+            Navigator.of(dialogContext).pop(t);
+          }
+
+          return AlertDialog(
+            title:
+                Text(notes.length == 1 ? '修改力度' : '修改 ${notes.length} 个音符的力度'),
+            content: SizedBox(
+              width: 340,
+              child: TextField(
+                key: const Key('velocityField'),
+                controller: ctrl,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                inputFormatters: <TextInputFormatter>[
+                  FilteringTextInputFormatter.digitsOnly,
+                ],
+                decoration: InputDecoration(
+                  labelText: '力度（0–127）',
+                  helperText: 'MIDI 力度绝对值：0 最轻，127 最响',
+                  helperMaxLines: 2,
+                  errorText: error,
+                ),
+                onSubmitted: (_) => submit(),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                key: const Key('velocityConfirm'),
+                onPressed: submit,
+                child: const Text('确定'),
+              ),
+            ],
+          );
+        });
+      },
+    );
+    ctrl.dispose();
+    if (value == null || !mounted) return;
+    if (notes.length == 1) {
+      final n = notes.first;
+      if (n.velocity == value) return;
+      _doc.apply(SetVelocityCommand(n, value));
+    } else {
+      final cmds = <EditCommand>[
+        for (final n in notes)
+          if (n.velocity != value) SetVelocityCommand(n, value),
+      ];
+      if (cmds.isEmpty) return;
+      _doc.apply(CompositeCommand(cmds, label: '批量修改力度'));
+    }
+    setState(() {});
   }
 
   Color _noteDisplayColor(Note n) {
@@ -1202,8 +1281,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 padding: const EdgeInsets.only(top: 4),
                                 child: Text(
                                   Platform.isAndroid
-                                      ? '编辑模式：长按音符悬浮拖动 · 双击音符打开菜单（轨道A/B · 删除）· 右上角 ＋ 添加音符 · 选中后双指上下扩/收滑动改时值'
-                                      : '编辑模式：拖音符块移动 · 拖上边缘把手改时值 · 点选音符后 Q/E 分轨换色 · C 添加音符 · Delete 删除选中 · 网格吸附 1/16 拍（Ctrl+Z 撤销）',
+                                      ? '编辑模式：长按音符悬浮拖动 · 双击音符打开菜单（轨道A/B · 删除 · 力度）· 右上角 ＋ 添加音符 · 选中后双指上下扩/收滑动改时值'
+                                      : '编辑模式：拖音符块移动 · 拖上边缘把手改时值 · 点选音符后 Q/E 分轨换色 · C 添加音符 · Delete 删除选中 · 顶部「力度」按钮改力度 · 网格吸附 1/16 拍（Ctrl+Z 撤销）',
                                   style: Theme.of(context)
                                       .textTheme
                                       .bodySmall
@@ -1228,6 +1307,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     icon: const Icon(Icons.redo_rounded),
                                     onPressed:
                                         _doc.history.canRedo ? _redo : null,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  FilledButton.tonal(
+                                    key: const Key('editVelocityButton'),
+                                    onPressed: _selectedNote == null
+                                        ? null
+                                        : () => _editVelocityDialog(
+                                            <Note>[_selectedNote!]),
+                                    child: Text(_selectedNote == null
+                                        ? '力度…'
+                                        : '力度：${_selectedNote!.velocity}'),
                                   ),
                                   const SizedBox(width: 4),
                                   FilledButton.tonal(
@@ -1457,6 +1547,12 @@ class _PlayerScreenState extends State<PlayerScreen>
                                         child: const Text('轨道B'),
                                       ),
                                       TextButton(
+                                        key: const Key('batchVelocity'),
+                                        onPressed: () => _editVelocityDialog(
+                                            _multiSelectedNotes()),
+                                        child: const Text('力度…'),
+                                      ),
+                                      TextButton(
                                         key: const Key('batchDelete'),
                                         onPressed: _batchDelete,
                                         child: const Text('删除'),
@@ -1571,6 +1667,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _practiceHand = hand;
       _practiceAwaiting = false;
       _practiceGateExpected.clear();
+      _practiceLastKeyMs.clear();
     });
     _rebuildPracticeGates();
     if (_practiceGateIdx >= _practiceGateTicks.length) {
@@ -1592,6 +1689,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _practiceGateExpected.clear();
       _practiceGateTicks = <int>[];
       _practiceGateIdx = 0;
+      _practiceLastKeyMs.clear();
     });
     _engine?.setMuted(false);
     // 退出练习后如果还在播放，恢复此前台服务状态
@@ -1605,10 +1703,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       ticks.add(n.tickOn);
     }
     final sorted = ticks.toList()..sort();
-    _practiceGateTicks = sorted;
-    final nowTick = widget.song.tempoMap.secondsToTick(_clock.positionSeconds);
-    var i = sorted.indexWhere((t) => t >= nowTick - 1);
-    if (i < 0) i = sorted.length;
+    final tempo = widget.song.tempoMap;
+    // 30ms 内的音符合并成同一个卡点（和弦），取组内最早 tick 作为卡点时刻
+    final gates = groupPracticeGateTicks(sorted, tempo.tickToSeconds);
+    _practiceGateTicks = gates;
+    final nowTick = tempo.secondsToTick(_clock.positionSeconds);
+    var i = gates.indexWhere((t) => t >= nowTick - 1);
+    if (i < 0) i = gates.length;
     _practiceGateIdx = i;
   }
 
@@ -1643,9 +1744,21 @@ class _PlayerScreenState extends State<PlayerScreen>
     _clock.seek(gateSec);
     final expected = <int, int>{};
     for (final n in widget.song.notes) {
-      if (n.tickOn == gateTick && _practiceGateFor(n)) {
+      // 30ms 容差：与卡点起始音相差 <=30ms 的音都归入同一个和弦
+      if (_practiceGateFor(n) &&
+          practiceTickInGate(n.tickOn, gateTick, tempo.tickToSeconds)) {
         expected[n.id] = n.key;
       }
+    }
+    // 输入侧 30ms 容差：卡点触发前 30ms 内已按下的键也算已经弹对
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final pre = <int>[];
+    expected.forEach((id, key) {
+      final at = _practiceLastKeyMs[key];
+      if (at != null && nowMs - at <= kPracticeToleranceMs) pre.add(id);
+    });
+    for (final id in pre) {
+      expected.remove(id);
     }
     setState(() {
       _practiceGateExpected
@@ -1653,6 +1766,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         ..addAll(expected);
       _practiceAwaiting = true;
     });
+    if (expected.isEmpty) _practiceGateComplete();
   }
 
   void _practiceOnKey(int key) {
@@ -1674,6 +1788,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _practiceAwaiting = false;
       _practiceGateExpected.clear();
       _practiceGateIdx++;
+      _practiceLastKeyMs.clear();
     });
     if (_practiceMode && !_clock.isPlaying) _clock.play();
   }
@@ -1960,6 +2075,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         // 电钢的 MIDI 只用于练习判定 / 录制 —— 绝不让软件代替电钢发声
         _midiPressedKeys.add(e.key);
         changed = true;
+        if (_practiceMode) {
+          _practiceLastKeyMs[e.key] = DateTime.now().millisecondsSinceEpoch;
+        }
         if (_practiceMode && _practiceAwaiting) _practiceOnKey(e.key);
       } else if (e.type == 0) {
         _midiPressedKeys.remove(e.key);

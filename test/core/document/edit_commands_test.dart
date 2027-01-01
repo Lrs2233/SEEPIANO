@@ -221,4 +221,30 @@ void main() {
       expect(song.notes.map((n) => n.key).toList(), <int>[60, 64, 67]);
     });
   });
+
+  group('SetVelocityCommand', () {
+    test('apply / undo 修改绝对力度（0..127）', () {
+      final song = buildSong(<List<int>>[
+        <int>[60, 0, 480, 100],
+      ]);
+      final note = song.notes.first;
+      expect(note.velocity, 100);
+      final cmd = SetVelocityCommand(note, 64);
+      cmd.apply();
+      expect(note.velocity, 64);
+      cmd.undo();
+      expect(note.velocity, 100);
+    });
+
+    test('越界力度被拒绝，0 和 127 合法', () {
+      final song = buildSong(<List<int>>[
+        <int>[60, 0, 480, 100],
+      ]);
+      final note = song.notes.first;
+      expect(() => SetVelocityCommand(note, -1), throwsArgumentError);
+      expect(() => SetVelocityCommand(note, 128), throwsArgumentError);
+      expect(() => SetVelocityCommand(note, 0), returnsNormally);
+      expect(() => SetVelocityCommand(note, 127), returnsNormally);
+    });
+  });
 }

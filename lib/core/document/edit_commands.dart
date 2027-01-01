@@ -130,6 +130,33 @@ class AssignTrackCommand implements EditCommand {
   }
 }
 
+/// 修改音符力度（0..127 的绝对 MIDI 值，不是归一化百分比）。
+class SetVelocityCommand implements EditCommand {
+  SetVelocityCommand(this.note, this.newVelocity)
+      : oldVelocity = note.velocity {
+    if (newVelocity < 0 || newVelocity > 127) {
+      throw ArgumentError('力度必须在 0..127 之间');
+    }
+  }
+
+  final Note note;
+  final int oldVelocity;
+  final int newVelocity;
+
+  @override
+  String get label => '修改力度';
+
+  @override
+  void apply() {
+    note.velocity = newVelocity;
+  }
+
+  @override
+  void undo() {
+    note.velocity = oldVelocity;
+  }
+}
+
 /// 添加音符（C 键）：插入到 song.notes（保持按 tickOn 排序），撤销时移除。
 class AddNoteCommand implements EditCommand {
   AddNoteCommand(this.song, this.note);

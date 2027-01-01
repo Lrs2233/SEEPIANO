@@ -237,6 +237,12 @@ class Song {
   /// 力度归一化百分比（0–100）：以本曲音符力度的 p10 → 0%、p90 → 100% 线性映射，
   /// 比 1–127 的绝对值更能拉开一首曲子里力度的差别。
   /// 退化情况（全曲力度相同）退回按 1–127 的原始比例。
+  /// 力度被编辑后清掉归一化缓存（下次显示时重新统计 p10/p90）。
+  void invalidateVelocityRange() {
+    _velLow = null;
+    _velHigh = null;
+  }
+
   int velocityPercent(Note note) {
     _ensureVelocityRange();
     final lo = _velLow!;

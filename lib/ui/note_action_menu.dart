@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 ///  - 中央主按钮原地旋转 45°（＋ → ×），缩放带回弹
 ///  - 3 个小 FAB（轨道A / 轨道B / 删除）沿弧线原地 **scale-in**（easeOutBack），
 ///    各带 Intervals 交错延迟；每个按钮只轻微回旋到位，不做"从中心飞出"的位移动画
-/// 返回 'trackA' | 'trackB' | 'delete'，点空白处关闭返回 null。
+/// 返回 'trackA' | 'trackB' | 'delete' | 'velocity'，点空白处关闭返回 null。
 Future<String?> showNoteActionMenu(
   BuildContext context, {
   required Offset center,
@@ -77,8 +77,10 @@ class _NoteActionMenuState extends State<_NoteActionMenu>
           scheme.onTertiary),
       _MenuEntry('delete', '删除', Icons.delete_outline_rounded, scheme.error,
           scheme.onError),
+      _MenuEntry('velocity', '力度…', Icons.speed_rounded, scheme.secondary,
+          scheme.onSecondary),
     ];
-    const anglesDeg = <double>[-150.0, -90.0, -30.0];
+    const anglesDeg = <double>[-157.5, -112.5, -67.5, -22.5];
     const radius = 92.0;
     const startDelay = 0.10;
     const stagger = 0.11;
