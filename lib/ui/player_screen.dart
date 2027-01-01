@@ -81,6 +81,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   int _practiceGateIdx = 0;
   final Map<int, int> _practiceGateExpected = <int, int>{};
 
+  /// 当前和弦里已经按下的音符 id（expected 整组保留到全部完成才清）。
+  final Set<int> _practiceGateMatchedIds = <int>{};
+
   /// 最近一次按键时刻（毫秒时间戳）——输入侧 30ms 容差用。
   final Map<int, int> _practiceLastKeyMs = <int, int>{};
   Timer? _practiceSettleTimer;
@@ -1671,6 +1674,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _practiceHand = hand;
       _practiceAwaiting = false;
       _practiceGateExpected.clear();
+      _practiceGateMatchedIds.clear();
       _practiceLastKeyMs.clear();
     });
     _rebuildPracticeGates();
@@ -1691,6 +1695,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _practiceAwaiting = false;
       _practiceSettling = false;
       _practiceGateExpected.clear();
+      _practiceGateMatchedIds.clear();
       _practiceGateTicks = <int>[];
       _practiceGateIdx = 0;
       _practiceLastKeyMs.clear();
@@ -1756,41 +1761,43 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     // 输入侧 30ms 容差：卡点触发前 30ms 内已按下的键也算已经弹对
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final pre = <int>[];
+    final matched = <int>{};
     expected.forEach((id, key) {
       final at = _practiceLastKeyMs[key];
-      if (at != null && nowMs - at <= kPracticeToleranceMs) pre.add(id);
+      if (at != null && nowMs - at <= kPracticeToleranceMs) matched.add(id);
     });
-    for (final id in pre) {
-      expected.remove(id);
-    }
     setState(() {
       _practiceGateExpected
         ..clear()
         ..addAll(expected);
+      _practiceGateMatchedIds
+        ..clear()
+        ..addAll(matched);
       _practiceAwaiting = true;
     });
-    if (expected.isEmpty) _practiceGateComplete();
+    if (matched.length == expected.length) _practiceGateComplete();
   }
 
   void _practiceOnKey(int key) {
+    // 和弦要一起按：expected 整组保留（提示高亮不灭），只把按对的加入 matched。
     final ids = <int>[];
     _practiceGateExpected.forEach((id, k) {
-      if (k == key) ids.add(id);
+      if (k == key && !_practiceGateMatchedIds.contains(id)) ids.add(id);
     });
     if (ids.isEmpty) return;
     setState(() {
-      for (final id in ids) {
-        _practiceGateExpected.remove(id);
-      }
+      _practiceGateMatchedIds.addAll(ids);
     });
-    if (_practiceGateExpected.isEmpty) _practiceGateComplete();
+    if (_practiceGateMatchedIds.length == _practiceGateExpected.length) {
+      _practiceGateComplete();
+    }
   }
 
   void _practiceGateComplete() {
     setState(() {
       _practiceAwaiting = false;
       _practiceGateExpected.clear();
+      _practiceGateMatchedIds.clear();
       _practiceGateIdx++;
       _practiceLastKeyMs.clear();
     });
