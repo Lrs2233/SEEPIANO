@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'open_link.dart';
 
-/// 关于界面：软件版本信息 + 开发者（头像 + 名字）。
-/// 头像素材：`assets/avatars/lrs2233.jpg`。
+/// 关于界面：软件版本信息 + 两位开发者（头像 + 名字）。
+/// 头像素材：`assets/avatars/lrs2233.jpg`（圣诞帽大头）、`assets/avatars/xiaofeiyu.webp`（像素风）。
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
 
@@ -43,6 +43,12 @@ class AboutPage extends StatelessWidget {
               name: 'Lrs2233',
               avatar: 'assets/avatars/lrs2233.jpg',
               url: 'https://github.com/Lrs2233'),
+          const SizedBox(height: 12),
+          const _DevTile(
+              name: '小肥鱼',
+              subtitle: 'DeepSeek v4.1 Flash',
+              avatar: 'assets/avatars/xiaofeiyu.webp',
+              url: 'https://www.deepseek.com'),
         ],
       ),
     );
@@ -50,10 +56,12 @@ class AboutPage extends StatelessWidget {
 }
 
 class _DevTile extends StatelessWidget {
-  const _DevTile({required this.name, required this.avatar, this.url});
+  const _DevTile(
+      {required this.name, required this.avatar, this.subtitle, this.url});
 
   final String name;
   final String avatar;
+  final String? subtitle;
   final String? url;
 
   @override
@@ -83,6 +91,10 @@ class _DevTile extends StatelessWidget {
                     Text(name,
                         style: text.titleLarge
                             ?.copyWith(fontWeight: FontWeight.w600)),
+                    if (subtitle != null)
+                      Text(subtitle!,
+                          style: text.bodyMedium
+                              ?.copyWith(color: scheme.onSurfaceVariant)),
                   ],
                 ),
               ),
