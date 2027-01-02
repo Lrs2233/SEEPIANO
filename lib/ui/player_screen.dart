@@ -14,7 +14,8 @@ import '../audio/native_audio_engine.dart';
 import '../core/document/song.dart';
 import '../core/document/edit_commands.dart';
 import '../core/hand_assign/fingering_isolate.dart';
-import '../core/hand_assign/hands_sidecar.dart';
+import '../core/hand_assign/hand_assigner.dart';
+import '../core/hand_assign/hand_data_store.dart';
 import '../core/midi/midi_export.dart';
 import '../core/midi/midi_input.dart';
 import '../core/practice/practice_tolerance.dart';
@@ -211,14 +212,19 @@ class _PlayerScreenState extends State<PlayerScreen>
     unawaited(_initHands());
   }
 
-  /// 读取 sidecar（用户已保存的手/指分配）；没有则在后台 isolate 运行全局最优 Viterbi 指法。
+  /// 读取 handData（名字 → 哈希匹配；编辑过的按 note id 尽力套用）；
+  /// 没有命中（或为空）则在后台 isolate 运行全局最优 Viterbi 指法，算完存为 auto。
   Future<void> _initHands() async {
-    final saved = await HandsSidecar.load(widget.song, widget.sourcePath);
+    Map<int, HandFinger>? saved;
+    try {
+      final store = await HandDataStore.forApp();
+      saved = await store.load(widget.song, widget.sourcePath);
+    } catch (_) {}
     if (!mounted) return;
     if (saved != null && saved.isNotEmpty) {
       setState(() {
         for (final n in widget.song.notes) {
-          final hf = saved[n.id];
+          final hf = saved![n.id];
           if (hf != null) {
             n.hand = hf.hand;
             n.finger = hf.finger;
@@ -226,12 +232,19 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
         _handsVersion++;
       });
-      return; // 用户保存的分配优先，不再跑自动优化
+      return; // 命中已存指法（user / auto），不再跑自动优化
     }
     _startFingeringOptimization();
   }
 
-  /// 后台 isolate 运行全局最优指法（O(N) 极速，无音符数量上限），完成后回写并重绘。
+  Future<void> _saveHandData(String origin) async {
+    try {
+      final store = await HandDataStore.forApp();
+      await store.save(widget.song, widget.sourcePath, origin: origin);
+    } catch (_) {}
+  }
+
+  /// 后台 isolate 运行全局最优指法（O(N) 极速，无音符数量上限），完成后回写并重绘、存 auto。
   void _startFingeringOptimization() {
     setState(() => _fingeringPending = true);
     unawaited(_runFingeringOptimization());
@@ -252,10 +265,29 @@ class _PlayerScreenState extends State<PlayerScreen>
         _fingeringPending = false;
         _handsVersion++;
       });
+      // Viterbi 结果也落 handData（origin: auto）——下次打开直接命中，不用重算
+      unawaited(_saveHandData('auto'));
     } catch (_) {
       if (!mounted) return;
       setState(() => _fingeringPending = false);
     }
+  }
+
+  /// 「重置为自动指法」：删除本曲 handData 记录 → 清空手/指 → 重新跑 Viterbi → 存 auto。
+  Future<void> _resetFingeringToAuto() async {
+    try {
+      final store = await HandDataStore.forApp();
+      await store.deleteForSong(widget.song, widget.sourcePath);
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      for (final n in widget.song.notes) {
+        n.hand = null;
+        n.finger = null;
+      }
+      _handsVersion++;
+    });
+    _startFingeringOptimization();
   }
 
   TransportClock _createClock() {
@@ -1217,7 +1249,7 @@ class _PlayerScreenState extends State<PlayerScreen>
               _doc.apply(AssignHandFingerCommand(note, hand, finger));
               setDialogState(() {});
               setState(() {});
-              unawaited(HandsSidecar.save(widget.song, widget.sourcePath));
+              unawaited(_saveHandData('user'));
             }
 
             final hand = note.hand ?? Hand.right;
@@ -1984,6 +2016,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                               if (_noteAdjustMode) _clock.pause();
                             });
                             if (_noteAdjustMode) _ensureFingersLoaded();
+                          },
+                        ),
+                        ListTile(
+                          key: const Key('fingeringHubResetAuto'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('重置为自动指法'),
+                          subtitle: const Text('删除本曲已存指法，重新运行 Viterbi'),
+                          trailing: const Icon(Icons.restart_alt_rounded),
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            unawaited(_resetFingeringToAuto());
                           },
                         ),
                       ],

@@ -4,8 +4,11 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import 'app/settings.dart';
+import 'core/hand_assign/hand_data_store.dart';
+import 'core/library/song_library.dart';
 import 'core/midi/smf_types.dart';
 import 'core/song_loader.dart';
 import 'ui/file_drop.dart';
@@ -146,16 +149,24 @@ class _MidiWaterfallAppState extends State<MidiWaterfallApp> {
     try {
       final bytes = await File(path).readAsBytes();
       final song = await loadSongAsync(bytes);
+      // 拖入的歌也进曲库（app 管理副本），并迁移旧 sidecar
+      final lib = await SongLibrary.forApp();
+      final entry = await lib.addBytes(name: p.basename(path), bytes: bytes);
+      final libPath = lib.filePathFor(entry);
+      try {
+        final store = await HandDataStore.forApp();
+        await store.migrateLegacyFor(song, path, libPath);
+      } catch (_) {}
       final settings = widget.settings;
       final recent = <String>[
-        path,
-        ...settings.value.recentMidis.where((p) => p != path),
+        libPath,
+        ...settings.value.recentMidis.where((e) => e != libPath && e != path),
       ];
       await settings.update(
           settings.value.copyWith(recentMidis: recent.take(8).toList()));
       if (!mounted) return;
       final route = sharedAxisRoute<void>(
-          builder: (_) => PlayerScreen(song: song, sourcePath: path));
+          builder: (_) => PlayerScreen(song: song, sourcePath: libPath));
       await nav.push(route);
     } on MidiFormatException catch (e) {
       appMessengerKey.currentState

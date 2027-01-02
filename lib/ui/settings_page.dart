@@ -4,12 +4,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/backdrop.dart';
 import '../app/settings.dart';
+import '../core/backup/data_package.dart';
 import '../render/appearance.dart';
 import '../render/hand_kinematics.dart';
 import 'about_page.dart';
 import 'backdrop_editor.dart';
 import 'file_pick.dart';
 import 'hand3d_holo_controls.dart';
+import '../app/app_dirs.dart';
+import 'android_files.dart';
 import 'motion.dart';
 import 'theme/app_theme.dart';
 
@@ -301,6 +304,26 @@ class SettingsPage extends StatelessWidget {
                         v.copyWith(playerBackdrop: const BackdropConfig()))
                     : null,
               ),
+              const SizedBox(height: 28),
+              Text('数据与备份', style: text.titleMedium),
+              ListTile(
+                key: const Key('exportDataPackage'),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.upload_file_rounded),
+                title: const Text('导出数据包'),
+                subtitle: const Text('歌曲 + 指法 + 设置（zip，不含音源与录制）'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _exportDataPackage(context, controller),
+              ),
+              ListTile(
+                key: const Key('importDataPackage'),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.download_rounded),
+                title: const Text('导入数据包'),
+                subtitle: const Text('只新增：已存在的歌曲/指法会跳过，不覆盖本机数据'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _importDataPackage(context, controller),
+              ),
               const SizedBox(height: 24),
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -316,6 +339,134 @@ class SettingsPage extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _exportDataPackage(
+      BuildContext context, SettingsController controller) async {
+    try {
+      final bytes = await DataPackage.exportBytes(settings: controller.value);
+      final t = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final stamp =
+          '${t.year}${two(t.month)}${two(t.day)}-${two(t.hour)}${two(t.minute)}${two(t.second)}';
+      final fname = 'seepiano-backup-$stamp.zip';
+      if (Platform.isAndroid) {
+        final root = await AppDirs.root();
+        final dir = Directory('$root${Platform.pathSeparator}export');
+        await dir.create(recursive: true);
+        final f = File('${dir.path}${Platform.pathSeparator}$fname');
+        await f.writeAsBytes(bytes, flush: true);
+        final ok = await AndroidFileChannel.shareFile(f.path);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(ok ? '已导出：${f.path}' : '已导出：${f.path}')));
+        }
+      } else {
+        final home = Platform.environment['USERPROFILE'] ??
+            Platform.environment['HOME'] ??
+            '';
+        final def = home.isEmpty
+            ? fname
+            : '$home${Platform.pathSeparator}Documents${Platform.pathSeparator}$fname';
+        if (!context.mounted) return;
+        final ctrl = TextEditingController(text: def);
+        final path = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('导出数据包'),
+            content: SizedBox(
+              width: 480,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('保存为 zip：歌曲 + 指法 + 设置（不含音源与录制）。'),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: ctrl,
+                    decoration: const InputDecoration(labelText: '保存路径'),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+                child: const Text('导出'),
+              ),
+            ],
+          ),
+        );
+        ctrl.dispose();
+        if (path == null || path.isEmpty) return;
+        final f = File(path);
+        await f.parent.create(recursive: true);
+        await f.writeAsBytes(bytes, flush: true);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('已导出：${f.path}')));
+        }
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('导出失败：$e')));
+      }
+    }
+  }
+
+  Future<void> _importDataPackage(
+      BuildContext context, SettingsController controller) async {
+    final path = await pickFileViaUI(context,
+        title: '选择数据包（zip）', extensions: const <String>['zip']);
+    if (path == null || !context.mounted) return;
+    try {
+      final bytes = await File(path).readAsBytes();
+      final summary = DataPackage.inspect(bytes);
+      if (summary == null) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('不是有效的 SEEPIANO 数据包')));
+        }
+        return;
+      }
+      if (!context.mounted) return;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('导入数据包'),
+          content: Text('包内：${summary.songCount} 首歌曲、${summary.handCount} 个指法记录'
+              '${summary.hasSettings ? '、设置' : ''}。\n\n'
+              '导入只新增：本机已有的歌曲/指法会跳过，不会覆盖或删除本机数据。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('导入'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      final res = await DataPackage.importBytes(bytes, settings: controller);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('导入完成：歌曲 +${res.songsAdded}（已有 ${res.songsSkipped} 跳过）、'
+              '指法 +${res.handsAdded}（已有 ${res.handsSkipped} 跳过）'
+              '${res.settingsApplied ? '、设置已应用' : ''}')));
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('导入失败：$e')));
+      }
+    }
   }
 
   Future<void> _pickBackdrop(
