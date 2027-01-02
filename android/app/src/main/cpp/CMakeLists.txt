@@ -6,6 +6,7 @@ set(MW_NATIVE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../windows/native")
 
 add_library(midi_waterfall_native SHARED
     "${MW_NATIVE_DIR}/mw_audio.c"
+    "${MW_NATIVE_DIR}/mw_hand3d.c"
     "${MW_NATIVE_DIR}/tsf_impl.c"
     "${MW_NATIVE_DIR}/miniaudio_impl.c")
 

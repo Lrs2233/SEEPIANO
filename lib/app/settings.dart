@@ -20,6 +20,11 @@ class AppSettings {
     this.showLeftHand = false,
     this.showRightHand = false,
     this.showFingering = false,
+    this.showHands3d = false,
+    this.hand3dStyle = 1,
+    this.hand3dOpacity = 0.78,
+    this.hand3dShowLeft = true,
+    this.hand3dShowRight = true,
     this.velocityMode = 0,
     this.sf2History = const <String>[],
     this.homeBackdrop = const BackdropConfig(),
@@ -48,6 +53,19 @@ class AppSettings {
 
   /// 指法：开启后在琴键位置实时显示正在弹奏音符的手指序号（1–5）。
   final bool showFingering;
+
+  /// 3D 虚拟双手总开关（默认关闭；关闭时零渲染、零内存开销）。
+  final bool showHands3d;
+
+  /// 3D 虚拟双手材质风格：0 = 写实皮肤，1 = 全息线框（Holographic Wireframe）。
+  final int hand3dStyle;
+
+  /// 3D 虚拟双手不透明度（0.20–1.0）。
+  final double hand3dOpacity;
+
+  /// 3D 虚拟双手开启时是否显示左手 / 右手。
+  final bool hand3dShowLeft;
+  final bool hand3dShowRight;
 
   /// 力度显示模式：0 = 关，1 = 亮度，2 = 数字（归一化百分比）。
   final int velocityMode;
@@ -84,6 +102,11 @@ class AppSettings {
     bool? showLeftHand,
     bool? showRightHand,
     bool? showFingering,
+    bool? showHands3d,
+    int? hand3dStyle,
+    double? hand3dOpacity,
+    bool? hand3dShowLeft,
+    bool? hand3dShowRight,
     int? velocityMode,
     List<String>? sf2History,
     BackdropConfig? homeBackdrop,
@@ -102,6 +125,11 @@ class AppSettings {
       showLeftHand: showLeftHand ?? this.showLeftHand,
       showRightHand: showRightHand ?? this.showRightHand,
       showFingering: showFingering ?? this.showFingering,
+      showHands3d: showHands3d ?? this.showHands3d,
+      hand3dStyle: hand3dStyle ?? this.hand3dStyle,
+      hand3dOpacity: hand3dOpacity ?? this.hand3dOpacity,
+      hand3dShowLeft: hand3dShowLeft ?? this.hand3dShowLeft,
+      hand3dShowRight: hand3dShowRight ?? this.hand3dShowRight,
       velocityMode: velocityMode ?? this.velocityMode,
       sf2History: sf2History ?? this.sf2History,
       homeBackdrop: homeBackdrop ?? this.homeBackdrop,
@@ -122,6 +150,11 @@ class AppSettings {
         'showLeftHand': showLeftHand,
         'showRightHand': showRightHand,
         'showFingering': showFingering,
+        'showHands3d': showHands3d,
+        'hand3dStyle': hand3dStyle,
+        'hand3dOpacity': hand3dOpacity,
+        'hand3dShowLeft': hand3dShowLeft,
+        'hand3dShowRight': hand3dShowRight,
         'velocityMode': velocityMode,
         'sf2History': sf2History,
         'homeBackdrop': homeBackdrop.toJson(),
@@ -142,6 +175,12 @@ class AppSettings {
       showLeftHand: j['showLeftHand'] as bool? ?? true,
       showRightHand: j['showRightHand'] as bool? ?? true,
       showFingering: j['showFingering'] as bool? ?? false,
+      showHands3d: j['showHands3d'] as bool? ?? false,
+      hand3dStyle: ((j['hand3dStyle'] as num?)?.toInt() ?? 1).clamp(0, 1),
+      hand3dOpacity:
+          ((j['hand3dOpacity'] as num?)?.toDouble() ?? 0.78).clamp(0.20, 1.0),
+      hand3dShowLeft: j['hand3dShowLeft'] as bool? ?? true,
+      hand3dShowRight: j['hand3dShowRight'] as bool? ?? true,
       velocityMode: (j['velocityMode'] as num?)?.toInt() ??
           (j['showVelocity'] == true ? 2 : 0),
       sf2History: <String>[

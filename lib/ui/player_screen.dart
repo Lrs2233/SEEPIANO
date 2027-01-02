@@ -14,11 +14,11 @@ import '../audio/native_audio_engine.dart';
 import '../core/document/song.dart';
 import '../core/document/edit_commands.dart';
 import '../core/hand_assign/fingering_isolate.dart';
-import '../core/hand_assign/hand_assigner.dart';
 import '../core/hand_assign/hands_sidecar.dart';
 import '../core/midi/midi_export.dart';
 import '../core/midi/midi_input.dart';
 import '../core/practice/practice_tolerance.dart';
+import '../render/hand_kinematics.dart';
 import '../render/transport_clock.dart';
 import '../render/note_hit_test.dart';
 import '../render/waterfall_config.dart';
@@ -27,6 +27,7 @@ import '../render/waterfall_painter.dart';
 import '../render/wavy_progress_bar.dart';
 import 'android_files.dart';
 import 'backdrop_view.dart';
+import 'hands3d_overlay.dart';
 import 'motion.dart';
 import 'note_action_menu.dart';
 import 'pedal_indicator.dart';
@@ -51,6 +52,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   NativeAudioEngine? _engine;
   bool _sf2Initialized = false;
   bool _fingeringPending = false;
+  int _handsVersion = 0;
   late final SongDocument _doc;
   bool _noteAdjustMode = false;
   bool _editMode = false;
@@ -198,18 +200,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  /// 指法懒加载：默认关闭时完全不计算手/指；打开指法 / 指法调整时才加载。
+  /// 指法懒加载：默认关闭时完全不计算手/指；打开指法 / 3D 双手 / 指法调整时才加载。
   void _ensureFingersLoaded() {
     if (_fingersLoadStarted) return;
     _fingersLoadStarted = true;
-    if (widget.song.notes.any((n) => n.hand == null)) {
-      HandAssigner.assign(widget.song);
-    }
     unawaited(_initHands());
-    if (mounted) setState(() {});
   }
 
-  /// 读取 sidecar（用户已保存的手/指分配）；没有则后台跑 pianoplayer 优化。
+  /// 读取 sidecar（用户已保存的手/指分配）；没有则在后台 isolate 运行全局最优 Viterbi 指法。
   Future<void> _initHands() async {
     final saved = await HandsSidecar.load(widget.song, widget.sourcePath);
     if (!mounted) return;
@@ -222,33 +220,33 @@ class _PlayerScreenState extends State<PlayerScreen>
             n.finger = hf.finger;
           }
         }
+        _handsVersion++;
       });
       return; // 用户保存的分配优先，不再跑自动优化
     }
     _startFingeringOptimization();
   }
 
-  /// 后台 isolate 用 pianoplayer 算法优化指法，完成后回写并重绘。
+  /// 后台 isolate 运行全局最优指法（O(N) 极速，无音符数量上限），完成后回写并重绘。
   void _startFingeringOptimization() {
-    if (widget.song.notes.length > 3000) {
-      // 大曲（实测 12299 音符 → pianoplayer 约 24s 纯 CPU 占用）：跳过自动优化，
-      // 保留 initState 里已算好的 O(n log n) 启发式指法，避免后台空转。
-      return;
-    }
     setState(() => _fingeringPending = true);
     unawaited(_runFingeringOptimization());
   }
 
   Future<void> _runFingeringOptimization() async {
     try {
-      final fingers = await computePianoplayerFingering(widget.song);
+      final assigned = await computeOptimalFingering(widget.song);
       if (!mounted) return;
       setState(() {
         for (final n in widget.song.notes) {
-          final f = fingers[n.id];
-          if (f != null) n.finger = f;
+          final hf = assigned[n.id];
+          if (hf != null) {
+            n.hand = hf.hand;
+            n.finger = hf.finger;
+          }
         }
         _fingeringPending = false;
+        _handsVersion++;
       });
     } catch (_) {
       if (!mounted) return;
@@ -284,7 +282,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       _sf2Initialized = true;
       _applyInitialSf2(settings.value);
     }
-    if (settings.value.showFingering) _ensureFingersLoaded();
+    if (settings.value.showFingering || settings.value.showHands3d) {
+      _ensureFingersLoaded();
+    }
     _autoDegrade = settings.value.appearance.autoDegrade;
     final imagePath = settings.value.appearance.imagePath;
     if (imagePath != _fillImagePath) {
@@ -392,7 +392,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         engine.updateSong(widget.song);
       } catch (_) {}
     }
-    setState(() {});
+    setState(() {
+      _handsVersion++;
+    });
   }
 
   void _undo() {
@@ -1453,6 +1455,25 @@ class _PlayerScreenState extends State<PlayerScreen>
                             child: const SizedBox.expand(),
                           ),
                         ),
+                        if (v.showHands3d)
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: Hands3dOverlay(
+                                song: widget.song,
+                                songVersion: _handsVersion,
+                                clock: _clock,
+                                positionProvider: () => _clock.positionSeconds,
+                                config: config,
+                                stageSize: viewSize,
+                                style: Hand3dStyle.fromCode(v.hand3dStyle),
+                                opacity: v.hand3dOpacity,
+                                showLeft: v.hand3dShowLeft,
+                                showRight: v.hand3dShowRight,
+                                leftColor: scheme.tertiary,
+                                rightColor: scheme.primary,
+                              ),
+                            ),
+                          ),
                         if (Platform.isAndroid && _editMode)
                           Positioned(
                             right: 16,
@@ -1831,17 +1852,36 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  String _fingeringMenuSubtitle(AppSettings v) {
+    final parts = <String>[];
+    if (v.showHands3d) parts.add('3D双手');
+    if (v.showFingering) parts.add('数字指法');
+    return parts.isEmpty ? '已关闭' : parts.join(' · ');
+  }
+
   Future<void> _showCatFingering() async {
     final settings = SettingsScope.of(context);
     final on = settings.value.showFingering;
+    final hands3dOn = settings.value.showHands3d;
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
-        title: const Text('指法'),
+        title: const Text('指法与双手'),
         children: [
           SimpleDialogOption(
+            onPressed: () => Navigator.of(ctx).pop('toggle_hands3d'),
+            child: Text(hands3dOn ? '关闭 3D 虚拟双手' : '开启 3D 虚拟双手'),
+          ),
+          if (hands3dOn)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(ctx).pop('hands3d_style'),
+              child: Text(
+                '3D 双手外观（${Hand3dStyle.fromCode(settings.value.hand3dStyle).label} · ${(settings.value.hand3dOpacity * 100).round()}%）…',
+              ),
+            ),
+          SimpleDialogOption(
             onPressed: () => Navigator.of(ctx).pop('toggle'),
-            child: Text(on ? '关闭指法' : '开启指法'),
+            child: Text(on ? '关闭数字指法' : '开启数字指法'),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.of(ctx).pop('adjust'),
@@ -1851,8 +1891,14 @@ class _PlayerScreenState extends State<PlayerScreen>
       ),
     );
     if (!mounted || action == null) return;
-    if (action == 'toggle') {
-      settings.update(settings.value.copyWith(showFingering: !on));
+    if (action == 'toggle_hands3d') {
+      final next = !hands3dOn;
+      await settings.update(settings.value.copyWith(showHands3d: next));
+      if (next) _ensureFingersLoaded();
+    } else if (action == 'hands3d_style') {
+      await _showHand3dAppearanceDialog();
+    } else if (action == 'toggle') {
+      await settings.update(settings.value.copyWith(showFingering: !on));
     } else if (action == 'adjust') {
       setState(() {
         _noteAdjustMode = !_noteAdjustMode;
@@ -1860,6 +1906,81 @@ class _PlayerScreenState extends State<PlayerScreen>
       });
       if (_noteAdjustMode) _ensureFingersLoaded();
     }
+  }
+
+  Future<void> _showHand3dAppearanceDialog() async {
+    final settings = SettingsScope.of(context);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => ListenableBuilder(
+        listenable: settings,
+        builder: (ctx, _) {
+          final v = settings.value;
+          return AlertDialog(
+            title: const Text('3D 虚拟双手外观'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SegmentedButton<int>(
+                  segments: [
+                    for (final s in Hand3dStyle.values)
+                      ButtonSegment<int>(value: s.code, label: Text(s.label)),
+                  ],
+                  selected: <int>{v.hand3dStyle.clamp(0, 1)},
+                  onSelectionChanged: (sel) =>
+                      settings.update(v.copyWith(hand3dStyle: sel.first)),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Text('不透明度'),
+                    Expanded(
+                      child: Slider(
+                        value: v.hand3dOpacity.clamp(0.20, 1.0),
+                        min: 0.20,
+                        max: 1.0,
+                        divisions: 16,
+                        label: '${(v.hand3dOpacity * 100).round()}%',
+                        onChanged: (x) =>
+                            settings.update(v.copyWith(hand3dOpacity: x)),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 40,
+                      child: Text(
+                        '${(v.hand3dOpacity * 100).round()}%',
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                  ],
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('显示左手'),
+                  value: v.hand3dShowLeft,
+                  onChanged: (x) =>
+                      settings.update(v.copyWith(hand3dShowLeft: x)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('显示右手'),
+                  value: v.hand3dShowRight,
+                  onChanged: (x) =>
+                      settings.update(v.copyWith(hand3dShowRight: x)),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('完成'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _showCatVelocity() async {
@@ -2234,9 +2355,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         PopupMenuItem<String>(
           value: 'cat_fingering',
           height: 56,
-          child: _menuCategory(
-              '指法',
-              settings.value.showFingering ? '已开启' : '已关闭',
+          child: _menuCategory('指法与双手', _fingeringMenuSubtitle(settings.value),
               Icons.pan_tool_alt_rounded),
         ),
         PopupMenuItem<String>(

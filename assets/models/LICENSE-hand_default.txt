@@ -1,0 +1,16 @@
+3D Hand Model License Notice (hand_default.glb)
+=================================================
+
+Source:
+  Blender Studio — Human Base Meshes (Realistic Male Hand)
+  https://www.blender.org/download/demo-files/
+  Rigged derivative reference: PabloMesquida/the-hand (static/hand.glb)
+
+License:
+  CC0 1.0 Universal (Public Domain Dedication)
+  https://creativecommons.org/publicdomain/zero/1.0/
+
+Processing for SEEPIANO:
+  Cropped at wrist, transformed to canonical right-hand pianist coordinates,
+  re-baked to 16 canonical translation-only bones, and QEM-decimated to
+  4,200 triangles via `tool/convert_blender_hand_glb.dart`.

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/backdrop.dart';
 import '../app/settings.dart';
 import '../render/appearance.dart';
+import '../render/hand_kinematics.dart';
 import 'about_page.dart';
 import 'backdrop_editor.dart';
 import 'file_pick.dart';
@@ -207,7 +208,7 @@ class SettingsPage extends StatelessWidget {
                   ),
                 ),
               const SizedBox(height: 28),
-              Text('指法', style: text.titleMedium),
+              Text('指法与 3D 虚拟双手', style: text.titleMedium),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('开启指法'),
@@ -215,6 +216,68 @@ class SettingsPage extends StatelessWidget {
                 onChanged: (x) =>
                     controller.update(v.copyWith(showFingering: x)),
               ),
+              SwitchListTile(
+                key: const Key('showHands3dSwitch'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('开启 3D 虚拟双手'),
+                subtitle: const Text('仅在播放/练习模式显示，关闭时不占用性能'),
+                value: v.showHands3d,
+                onChanged: (x) => controller.update(v.copyWith(showHands3d: x)),
+              ),
+              if (v.showHands3d) ...[
+                const SizedBox(height: 8),
+                SegmentedButton<int>(
+                  key: const Key('hand3dStyleSegment'),
+                  segments: [
+                    for (final s in Hand3dStyle.values)
+                      ButtonSegment<int>(value: s.code, label: Text(s.label)),
+                  ],
+                  selected: <int>{v.hand3dStyle.clamp(0, 1)},
+                  onSelectionChanged: (sel) =>
+                      controller.update(v.copyWith(hand3dStyle: sel.first)),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text('双手不透明度', style: text.bodyMedium),
+                    Expanded(
+                      child: Slider(
+                        key: const Key('hand3dOpacitySlider'),
+                        value: v.hand3dOpacity.clamp(0.20, 1.0),
+                        min: 0.20,
+                        max: 1.0,
+                        divisions: 16,
+                        label: '${(v.hand3dOpacity * 100).round()}%',
+                        onChanged: (x) =>
+                            controller.update(v.copyWith(hand3dOpacity: x)),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 44,
+                      child: Text(
+                        '${(v.hand3dOpacity * 100).round()}%',
+                        textAlign: TextAlign.end,
+                        style: text.labelLarge
+                            ?.copyWith(fontFeatures: kTabularFigures),
+                      ),
+                    ),
+                  ],
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('显示左手'),
+                  value: v.hand3dShowLeft,
+                  onChanged: (x) =>
+                      controller.update(v.copyWith(hand3dShowLeft: x)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('显示右手'),
+                  value: v.hand3dShowRight,
+                  onChanged: (x) =>
+                      controller.update(v.copyWith(hand3dShowRight: x)),
+                ),
+              ],
               const SizedBox(height: 28),
               Text('背景图片', style: text.titleMedium),
               _BackdropSetting(

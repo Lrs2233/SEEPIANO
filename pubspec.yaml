@@ -28,6 +28,7 @@ flutter:
   assets:
     - assets/avatars/
     - assets/fonts/
+    - assets/models/
 
   fonts:
     - family: NotoSansSC

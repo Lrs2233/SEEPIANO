@@ -2,6 +2,7 @@
 add_library(midi_waterfall_native SHARED
   mw_audio.c
   mw_midi.c
+  mw_hand3d.c
   tsf_impl.c
   miniaudio_impl.c
 )

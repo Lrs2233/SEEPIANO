@@ -10,7 +10,8 @@
     <application
         android:label="SEEPIANO"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:enableOnBackInvokedCallback="true">
         <service
             android:name=".PlaybackService"
             android:exported="false"

@@ -1,21 +1,24 @@
-// ignore_for_file: avoid_print
-/// 诊断：pianoplayer 指法优化在大文件上的耗时。
+/// 诊断：全局 Viterbi 指法优化在真实 MIDI 文件上的耗时与输出。
 library;
 
 import 'dart:io';
 
-import 'package:midi_waterfall/core/document/song.dart';
 import 'package:midi_waterfall/core/hand_assign/hand_assigner.dart';
-import 'package:midi_waterfall/core/hand_assign/pianoplayer_adapter.dart';
-import 'package:midi_waterfall/core/midi/smf_parser.dart';
+import 'package:midi_waterfall/core/song_loader.dart';
 
-void main(List<String> args) {
-  final bytes = File(args[0]).readAsBytesSync();
-  final song = SongBuilder.build(parseMidiFile(bytes));
+Future<void> main(List<String> args) async {
+  if (args.isEmpty) {
+    stderr.writeln('用法: dart run tool/inspect_fingering.dart <file.mid>');
+    exit(1);
+  }
+  final bytes = await File(args.first).readAsBytes();
+  final song = await loadSongAsync(bytes);
+  stdout.writeln('notes=${song.notes.length}');
   final sw = Stopwatch()..start();
-  HandAssigner.assign(song);
-  print('HandAssigner.assign: ${sw.elapsedMilliseconds}ms');
-  sw.reset();
-  applyPianoplayerFingering(song);
-  print('applyPianoplayerFingering: ${sw.elapsedMilliseconds}ms');
+  final res = HandAssigner.assign(song);
+  sw.stop();
+  stdout.writeln(
+    'HandAssigner.assign (Viterbi): ${sw.elapsedMilliseconds}ms, '
+    'splitKey=${res.splitKey}',
+  );
 }

@@ -4,29 +4,10 @@ import 'dart:ui';
 import 'package:midi_waterfall/core/document/song.dart';
 
 import 'hand3d.dart';
+import 'hand_kinematics.dart' show FingerPose, HandPose;
 import 'waterfall_config.dart';
 
-/// 单个手指的姿态：目标琴键（连续音高坐标，可为小数）+ 是否按下 + 按压程度。
-class FingerPose {
-  const FingerPose(this.key, this.pressed, [this.press = 0]);
-
-  final double? key;
-  final bool pressed;
-
-  /// 按下程度 0..1（带缓动），用于指尖下压动画。
-  final double press;
-}
-
-/// 一只手在 [nowTick] 时刻的姿态（纯函数，由音频/模拟时钟驱动）。
-class HandPose {
-  const HandPose(this.fingers, this.anchorKey);
-
-  /// 下标 1..5 对应手指（0 占位）。
-  final List<FingerPose> fingers;
-
-  /// 手掌锚点音高（连续值，随预备动作平滑移动）。
-  final double anchorKey;
-}
+export 'hand_kinematics.dart' show FingerPose, HandPose;
 
 /// 计算 [hand] 在 [nowTick] 的姿态。
 ///
