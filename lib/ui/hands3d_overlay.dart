@@ -24,6 +24,12 @@ import '../render/waterfall_config.dart';
 /// 默认手部 `.glb` 资产路径（后续换正式美术建模只需替换该文件即可）。
 const String kDefaultHandGlbAsset = 'assets/models/hand_default.glb';
 
+/// 定稿的全息线框斜向流线参数（用户选定）：沿手指弧线 / 亮度 50% / 细线 0.03。
+/// 只有密度（settings.hand3dDiagDensity）是可调项。
+const int kHand3dHoloDiagMode = 1;
+const double kHand3dHoloDiagStrength = 0.5;
+const double kHand3dHoloDiagWidth = 0.03;
+
 class Hands3dOverlay extends StatefulWidget {
   const Hands3dOverlay({
     super.key,
@@ -39,10 +45,10 @@ class Hands3dOverlay extends StatefulWidget {
     required this.showRight,
     required this.leftColor,
     required this.rightColor,
-    this.diagMode = 0,
-    this.diagStrength = 0.52,
-    this.diagWidth = 0.082,
-    this.diagDensity = 1.0,
+    this.diagMode = kHand3dHoloDiagMode,
+    this.diagStrength = kHand3dHoloDiagStrength,
+    this.diagWidth = kHand3dHoloDiagWidth,
+    this.diagDensity = 2.0,
     this.modelAssetPath = kDefaultHandGlbAsset,
   });
 

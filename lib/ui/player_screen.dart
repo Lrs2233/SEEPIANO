@@ -28,6 +28,7 @@ import '../render/wavy_progress_bar.dart';
 import 'android_files.dart';
 import 'backdrop_view.dart';
 import 'hand3d_holo_controls.dart';
+import 'fingering_hub_group.dart';
 import 'hands3d_overlay.dart';
 import 'motion.dart';
 import 'note_action_menu.dart';
@@ -1472,9 +1473,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 showRight: v.hand3dShowRight,
                                 leftColor: scheme.tertiary,
                                 rightColor: scheme.primary,
-                                diagMode: v.hand3dDiagMode,
-                                diagStrength: v.hand3dDiagStrength,
-                                diagWidth: v.hand3dDiagWidth,
+                                diagMode: kHand3dHoloDiagMode,
+                                diagStrength: kHand3dHoloDiagStrength,
+                                diagWidth: kHand3dHoloDiagWidth,
                                 diagDensity: v.hand3dDiagDensity,
                               ),
                             ),
@@ -1866,51 +1867,102 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _showCatFingering() async {
     final settings = SettingsScope.of(context);
-    final on = settings.value.showFingering;
-    final hands3dOn = settings.value.showHands3d;
-    final action = await showDialog<String>(
+    await showDialog<void>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('指法与双手'),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(ctx).pop('toggle_hands3d'),
-            child: Text(hands3dOn ? '关闭 3D 虚拟双手' : '开启 3D 虚拟双手'),
-          ),
-          if (hands3dOn)
-            SimpleDialogOption(
-              onPressed: () => Navigator.of(ctx).pop('hands3d_style'),
-              child: Text(
-                '3D 双手外观（${Hand3dStyle.fromCode(settings.value.hand3dStyle).label} · ${(settings.value.hand3dOpacity * 100).round()}%）…',
+      builder: (ctx) => ListenableBuilder(
+        listenable: settings,
+        builder: (ctx, _) {
+          final v = settings.value;
+          final style = Hand3dStyle.fromCode(v.hand3dStyle);
+          return AlertDialog(
+            title: const Text('指法与双手'),
+            contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            content: SizedBox(
+              width: 380,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    FingeringHubGroup(
+                      key: const Key('fingeringHubHands3d'),
+                      title: '3D 虚拟双手',
+                      subtitle: v.showHands3d ? '已开启 · ${style.label}' : '已关闭',
+                      icon: Icons.back_hand_rounded,
+                      initiallyExpanded: v.showHands3d,
+                      children: [
+                        SwitchListTile(
+                          key: const Key('fingeringHubHands3dSwitch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('开启 3D 虚拟双手'),
+                          subtitle: const Text('仅在播放/练习模式显示'),
+                          value: v.showHands3d,
+                          onChanged: (x) async {
+                            await settings.update(v.copyWith(showHands3d: x));
+                            if (x) _ensureFingersLoaded();
+                          },
+                        ),
+                        if (v.showHands3d)
+                          ListTile(
+                            key: const Key('fingeringHubHands3dAppearance'),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('外观与显示…'),
+                            subtitle: Text(
+                                '${style.label} · 不透明度 ${(v.hand3dOpacity * 100).round()}%'),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              unawaited(_showHand3dAppearanceDialog());
+                            },
+                          ),
+                      ],
+                    ),
+                    FingeringHubGroup(
+                      key: const Key('fingeringHubNumbers'),
+                      title: '数字指法',
+                      subtitle: v.showFingering ? '已开启' : '已关闭',
+                      icon: Icons.pan_tool_alt_rounded,
+                      initiallyExpanded: v.showFingering || _noteAdjustMode,
+                      children: [
+                        SwitchListTile(
+                          key: const Key('fingeringHubNumbersSwitch'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('显示手指序号'),
+                          value: v.showFingering,
+                          onChanged: (x) =>
+                              settings.update(v.copyWith(showFingering: x)),
+                        ),
+                        ListTile(
+                          key: const Key('fingeringHubAdjust'),
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(_noteAdjustMode ? '退出指法调整' : '指法调整…'),
+                          subtitle: const Text('点击音符块，逐音选择手 / 手指'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            setState(() {
+                              _noteAdjustMode = !_noteAdjustMode;
+                              if (_noteAdjustMode) _clock.pause();
+                            });
+                            if (_noteAdjustMode) _ensureFingersLoaded();
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(ctx).pop('toggle'),
-            child: Text(on ? '关闭数字指法' : '开启数字指法'),
-          ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(ctx).pop('adjust'),
-            child: Text(_noteAdjustMode ? '退出指法调整' : '指法调整…'),
-          ),
-        ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('完成'),
+              ),
+            ],
+          );
+        },
       ),
     );
-    if (!mounted || action == null) return;
-    if (action == 'toggle_hands3d') {
-      final next = !hands3dOn;
-      await settings.update(settings.value.copyWith(showHands3d: next));
-      if (next) _ensureFingersLoaded();
-    } else if (action == 'hands3d_style') {
-      await _showHand3dAppearanceDialog();
-    } else if (action == 'toggle') {
-      await settings.update(settings.value.copyWith(showFingering: !on));
-    } else if (action == 'adjust') {
-      setState(() {
-        _noteAdjustMode = !_noteAdjustMode;
-        if (_noteAdjustMode) _clock.pause();
-      });
-      if (_noteAdjustMode) _ensureFingersLoaded();
-    }
   }
 
   Future<void> _showHand3dAppearanceDialog() async {

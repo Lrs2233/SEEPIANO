@@ -25,9 +25,6 @@ class AppSettings {
     this.hand3dOpacity = 0.78,
     this.hand3dShowLeft = true,
     this.hand3dShowRight = true,
-    this.hand3dDiagMode = 1,
-    this.hand3dDiagStrength = 0.0,
-    this.hand3dDiagWidth = 0.03,
     this.hand3dDiagDensity = 2.0,
     this.velocityMode = 0,
     this.sf2History = const <String>[],
@@ -71,16 +68,8 @@ class AppSettings {
   final bool hand3dShowLeft;
   final bool hand3dShowRight;
 
-  /// 全息线框的斜向流线样式：0 = 直线斜线，1 = 沿手指弯曲的弧线，2 = 关闭（只留纵向流线 + 等高轮廓 + 边缘光）。
-  final int hand3dDiagMode;
-
-  /// 全息线框斜向流线的亮度权重（0–1，默认 0.52）。
-  final double hand3dDiagStrength;
-
-  /// 全息线框斜向流线的粗细（UV 单位，默认 0.082，越大线越粗）。
-  final double hand3dDiagWidth;
-
-  /// 全息线框斜向流线的密度（倍率 0.5–2.0，默认 1.0）。
+  /// 全息线框斜向流线的密度（倍率 0.5–2.0，默认 2.0）——唯一的可调参数。
+  /// 线型/亮度/粗细已定稿：沿手指弧线、亮度 50%、粗细 0.03（见 kHand3dHoloDiag* 常量）。
   final double hand3dDiagDensity;
 
   /// 力度显示模式：0 = 关，1 = 亮度，2 = 数字（归一化百分比）。
@@ -123,9 +112,6 @@ class AppSettings {
     double? hand3dOpacity,
     bool? hand3dShowLeft,
     bool? hand3dShowRight,
-    int? hand3dDiagMode,
-    double? hand3dDiagStrength,
-    double? hand3dDiagWidth,
     double? hand3dDiagDensity,
     int? velocityMode,
     List<String>? sf2History,
@@ -150,9 +136,6 @@ class AppSettings {
       hand3dOpacity: hand3dOpacity ?? this.hand3dOpacity,
       hand3dShowLeft: hand3dShowLeft ?? this.hand3dShowLeft,
       hand3dShowRight: hand3dShowRight ?? this.hand3dShowRight,
-      hand3dDiagMode: hand3dDiagMode ?? this.hand3dDiagMode,
-      hand3dDiagStrength: hand3dDiagStrength ?? this.hand3dDiagStrength,
-      hand3dDiagWidth: hand3dDiagWidth ?? this.hand3dDiagWidth,
       hand3dDiagDensity: hand3dDiagDensity ?? this.hand3dDiagDensity,
       velocityMode: velocityMode ?? this.velocityMode,
       sf2History: sf2History ?? this.sf2History,
@@ -179,9 +162,6 @@ class AppSettings {
         'hand3dOpacity': hand3dOpacity,
         'hand3dShowLeft': hand3dShowLeft,
         'hand3dShowRight': hand3dShowRight,
-        'hand3dDiagMode': hand3dDiagMode,
-        'hand3dDiagStrength': hand3dDiagStrength,
-        'hand3dDiagWidth': hand3dDiagWidth,
         'hand3dDiagDensity': hand3dDiagDensity,
         'velocityMode': velocityMode,
         'sf2History': sf2History,
@@ -209,11 +189,6 @@ class AppSettings {
           ((j['hand3dOpacity'] as num?)?.toDouble() ?? 0.78).clamp(0.20, 1.0),
       hand3dShowLeft: j['hand3dShowLeft'] as bool? ?? true,
       hand3dShowRight: j['hand3dShowRight'] as bool? ?? true,
-      hand3dDiagMode: ((j['hand3dDiagMode'] as num?)?.toInt() ?? 1).clamp(0, 2),
-      hand3dDiagStrength: ((j['hand3dDiagStrength'] as num?)?.toDouble() ?? 0.0)
-          .clamp(0.0, 1.0),
-      hand3dDiagWidth: ((j['hand3dDiagWidth'] as num?)?.toDouble() ?? 0.03)
-          .clamp(0.03, 0.16),
       hand3dDiagDensity:
           ((j['hand3dDiagDensity'] as num?)?.toDouble() ?? 2.0).clamp(0.5, 2.0),
       velocityMode: (j['velocityMode'] as num?)?.toInt() ??
