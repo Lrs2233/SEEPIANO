@@ -34,6 +34,10 @@ typedef _RenderNative = Pointer<Uint8> Function(
   Float opacity,
   Uint32 leftArgb,
   Uint32 rightArgb,
+  Int32 diagMode,
+  Float diagStrength,
+  Float diagWidth,
+  Float diagDensity,
 );
 typedef _RenderDart = Pointer<Uint8> Function(
   int width,
@@ -45,6 +49,10 @@ typedef _RenderDart = Pointer<Uint8> Function(
   double opacity,
   int leftArgb,
   int rightArgb,
+  int diagMode,
+  double diagStrength,
+  double diagWidth,
+  double diagDensity,
 );
 
 /// 已加载手模的诊断信息。
@@ -155,6 +163,10 @@ class NativeHand3dRenderer {
     required double opacity,
     required int leftArgb,
     required int rightArgb,
+    int diagMode = 0,
+    double diagStrength = 0.52,
+    double diagWidth = 0.082,
+    double diagDensity = 1.0,
   }) {
     if (_disposed || !isLoaded || width < 1 || height < 1) return null;
     Pointer<Float> pLeft = nullptr;
@@ -179,6 +191,10 @@ class NativeHand3dRenderer {
       opacity.clamp(0.05, 1.0),
       leftArgb,
       rightArgb,
+      diagMode,
+      diagStrength,
+      diagWidth,
+      diagDensity,
     );
     if (ptr == nullptr) return null;
     final byteLen = width * height * 4;

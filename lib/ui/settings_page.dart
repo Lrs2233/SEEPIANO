@@ -9,6 +9,7 @@ import '../render/hand_kinematics.dart';
 import 'about_page.dart';
 import 'backdrop_editor.dart';
 import 'file_pick.dart';
+import 'hand3d_holo_controls.dart';
 import 'motion.dart';
 import 'theme/app_theme.dart';
 
@@ -277,6 +278,8 @@ class SettingsPage extends StatelessWidget {
                   onChanged: (x) =>
                       controller.update(v.copyWith(hand3dShowRight: x)),
                 ),
+                if (v.hand3dStyle == 1)
+                  Hand3dHoloControls(settings: controller),
               ],
               const SizedBox(height: 28),
               Text('背景图片', style: text.titleMedium),

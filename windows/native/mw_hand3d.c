@@ -569,7 +569,11 @@ static void render_one_hand(
     const float *cam,  /* 8 floats */
     int style,
     float opacity,
-    uint32_t tint_argb) {
+    uint32_t tint_argb,
+    int diag_mode,       /* 0 = 直线斜线, 1 = 沿手指弧线, 2 = 关闭（极简） */
+    float diag_strength, /* 斜向流线亮度权重 0..1 */
+    float diag_width,    /* 斜向流线粗细（UV 单位，0.082 = 默认） */
+    float diag_density) { /* 斜向流线密度倍率 */
     if (!pose || !g_h.loaded) return;
 
     float wrist_x = pose[0];
@@ -836,8 +840,7 @@ static void render_one_hand(
                     float fv = w0 * v0 + w1 * v1 + w2 * v2;
                     float rz = w0 * p0z + w1 * p1z + w2 * p2z;
 
-                    /* 1) 纵向流线（沿手指/手背走向）+ 斜向“能量流”细线；
-                     *    彻底去掉原来的垂直横环（v 整数线），消除正交方格感 */
+                    /* 1) 纵向流线（沿手指/手背走向）+ 可调的斜向“能量流”细线（直线 / 弧线 / 关闭） */
                     float du = fabsf(fu - floorf(fu + 0.5f));
                     float gz = rz * 4.40f;
                     float dz = fabsf(gz - floorf(gz + 0.5f));
@@ -848,20 +851,31 @@ static void render_one_hand(
 
                     float lu = 1.0f - mw_clampf((du - 0.038f) / 0.068f, 0.0f, 1.0f);
 
-                    /* 两组 45° 斜向交织的能量流线，替代原来的横向 v 环 */
-                    float diag_a = fu + fv;
-                    float diag_b = fu - fv;
-                    float dda = fabsf(diag_a - floorf(diag_a + 0.5f));
-                    float ddb = fabsf(diag_b - floorf(diag_b + 0.5f));
-                    float lda = 1.0f - mw_clampf((dda - 0.048f) / 0.082f, 0.0f, 1.0f);
-                    float ldb = 1.0f - mw_clampf((ddb - 0.048f) / 0.082f, 0.0f, 1.0f);
-                    float ldiag = fmaxf(lda, ldb);
+                    /* 斜向流线：diag_mode 0 = 直线，1 = 沿手指弯曲的弧线，2 = 关闭（极简） */
+                    float ldiag = 0.0f;
+                    if (diag_mode != 2) {
+                        float dens = diag_density > 0.05f ? diag_density : 1.0f;
+                        float warp = 0.0f;
+                        if (diag_mode == 1) {
+                            /* 用 fv 做相位扰动，让斜线沿手指表面弯曲成弧线 */
+                            warp = 0.32f * sinf(fv * 6.2831853f * 1.25f) * dens;
+                        }
+                        float diag_a = (fu + fv) * dens + warp;
+                        float diag_b = (fu - fv) * dens + warp;
+                        float dda = fabsf(diag_a - floorf(diag_a + 0.5f));
+                        float ddb = fabsf(diag_b - floorf(diag_b + 0.5f));
+                        float dw = diag_width > 0.005f ? diag_width : 0.082f;
+                        float dh = dw * 0.585f; /* 原 0.048 / 0.082 */
+                        float lda = 1.0f - mw_clampf((dda - dh) / dw, 0.0f, 1.0f);
+                        float ldb = 1.0f - mw_clampf((ddb - dh) / dw, 0.0f, 1.0f);
+                        ldiag = fmaxf(lda, ldb);
+                    }
 
                     float lz = 1.0f - mw_clampf((dz - 0.028f) / 0.062f, 0.0f, 1.0f);
 
-                    /* 纵向流线为主、主脊更强；斜向流线更细更弱；等高轮廓 + 菲涅尔边缘光兜底 */
-                    float wire = fmaxf(fmaxf(lu * 0.95f, is_spine * 1.05f), ldiag * 0.52f);
-                    float node = (lu * ldiag) * 0.55f; /* 斜向交叉节点微光（不再直角格点） */
+                    /* 纵向流线为主、主脊更强；斜向流线亮度/粗细/密度可调；等高轮廓 + 菲涅尔边缘光兜底 */
+                    float wire = fmaxf(fmaxf(lu * 0.95f, is_spine * 1.05f), ldiag * diag_strength);
+                    float node = (lu * ldiag) * diag_strength; /* 斜向交叉节点微光（不再直角格点） */
                     float topo = lz * 0.42f;
                     float line_energy = mw_clampf(fmaxf(wire, topo) + node * 0.26f, 0.0f, 1.0f);
 
@@ -905,7 +919,11 @@ MW_EXPORT const uint8_t *mw_hand3d_render(
     int style,
     float opacity,
     uint32_t left_argb,
-    uint32_t right_argb) {
+    uint32_t right_argb,
+    int diag_mode,
+    float diag_strength,
+    float diag_width,
+    float diag_density) {
     if (!g_h.loaded || !cam) return NULL;
     if (!ensure_fb(width, height)) return NULL;
 
@@ -916,10 +934,12 @@ MW_EXPORT const uint8_t *mw_hand3d_render(
     }
 
     if (pose_left) {
-        render_one_hand(pose_left, cam, style, opacity, left_argb);
+        render_one_hand(pose_left, cam, style, opacity, left_argb,
+                        diag_mode, diag_strength, diag_width, diag_density);
     }
     if (pose_right) {
-        render_one_hand(pose_right, cam, style, opacity, right_argb);
+        render_one_hand(pose_right, cam, style, opacity, right_argb,
+                        diag_mode, diag_strength, diag_width, diag_density);
     }
 
     return g_h.fb_rgba;

@@ -27,6 +27,7 @@ import '../render/waterfall_painter.dart';
 import '../render/wavy_progress_bar.dart';
 import 'android_files.dart';
 import 'backdrop_view.dart';
+import 'hand3d_holo_controls.dart';
 import 'hands3d_overlay.dart';
 import 'motion.dart';
 import 'note_action_menu.dart';
@@ -1471,6 +1472,10 @@ class _PlayerScreenState extends State<PlayerScreen>
                                 showRight: v.hand3dShowRight,
                                 leftColor: scheme.tertiary,
                                 rightColor: scheme.primary,
+                                diagMode: v.hand3dDiagMode,
+                                diagStrength: v.hand3dDiagStrength,
+                                diagWidth: v.hand3dDiagWidth,
+                                diagDensity: v.hand3dDiagDensity,
                               ),
                             ),
                           ),
@@ -1918,58 +1923,62 @@ class _PlayerScreenState extends State<PlayerScreen>
           final v = settings.value;
           return AlertDialog(
             title: const Text('3D 虚拟双手外观'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SegmentedButton<int>(
-                  segments: [
-                    for (final s in Hand3dStyle.values)
-                      ButtonSegment<int>(value: s.code, label: Text(s.label)),
-                  ],
-                  selected: <int>{v.hand3dStyle.clamp(0, 1)},
-                  onSelectionChanged: (sel) =>
-                      settings.update(v.copyWith(hand3dStyle: sel.first)),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const Text('不透明度'),
-                    Expanded(
-                      child: Slider(
-                        value: v.hand3dOpacity.clamp(0.20, 1.0),
-                        min: 0.20,
-                        max: 1.0,
-                        divisions: 16,
-                        label: '${(v.hand3dOpacity * 100).round()}%',
-                        onChanged: (x) =>
-                            settings.update(v.copyWith(hand3dOpacity: x)),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SegmentedButton<int>(
+                    segments: [
+                      for (final s in Hand3dStyle.values)
+                        ButtonSegment<int>(value: s.code, label: Text(s.label)),
+                    ],
+                    selected: <int>{v.hand3dStyle.clamp(0, 1)},
+                    onSelectionChanged: (sel) =>
+                        settings.update(v.copyWith(hand3dStyle: sel.first)),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Text('不透明度'),
+                      Expanded(
+                        child: Slider(
+                          value: v.hand3dOpacity.clamp(0.20, 1.0),
+                          min: 0.20,
+                          max: 1.0,
+                          divisions: 16,
+                          label: '${(v.hand3dOpacity * 100).round()}%',
+                          onChanged: (x) =>
+                              settings.update(v.copyWith(hand3dOpacity: x)),
+                        ),
                       ),
-                    ),
-                    SizedBox(
-                      width: 40,
-                      child: Text(
-                        '${(v.hand3dOpacity * 100).round()}%',
-                        textAlign: TextAlign.end,
+                      SizedBox(
+                        width: 40,
+                        child: Text(
+                          '${(v.hand3dOpacity * 100).round()}%',
+                          textAlign: TextAlign.end,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('显示左手'),
-                  value: v.hand3dShowLeft,
-                  onChanged: (x) =>
-                      settings.update(v.copyWith(hand3dShowLeft: x)),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('显示右手'),
-                  value: v.hand3dShowRight,
-                  onChanged: (x) =>
-                      settings.update(v.copyWith(hand3dShowRight: x)),
-                ),
-              ],
+                    ],
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('显示左手'),
+                    value: v.hand3dShowLeft,
+                    onChanged: (x) =>
+                        settings.update(v.copyWith(hand3dShowLeft: x)),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('显示右手'),
+                    value: v.hand3dShowRight,
+                    onChanged: (x) =>
+                        settings.update(v.copyWith(hand3dShowRight: x)),
+                  ),
+                  if (v.hand3dStyle == 1)
+                    Hand3dHoloControls(settings: settings),
+                ],
+              ),
             ),
             actions: [
               TextButton(

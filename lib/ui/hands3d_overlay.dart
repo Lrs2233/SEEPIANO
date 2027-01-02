@@ -39,6 +39,10 @@ class Hands3dOverlay extends StatefulWidget {
     required this.showRight,
     required this.leftColor,
     required this.rightColor,
+    this.diagMode = 0,
+    this.diagStrength = 0.52,
+    this.diagWidth = 0.082,
+    this.diagDensity = 1.0,
     this.modelAssetPath = kDefaultHandGlbAsset,
   });
 
@@ -54,6 +58,12 @@ class Hands3dOverlay extends StatefulWidget {
   final bool showRight;
   final Color leftColor;
   final Color rightColor;
+
+  /// 全息线框 · 斜向流线参数（见 mw_hand3d.c 的 diag_mode/strength/width/density）。
+  final int diagMode;
+  final double diagStrength;
+  final double diagWidth;
+  final double diagDensity;
   final String modelAssetPath;
 
   @override
@@ -137,6 +147,10 @@ class _Hands3dOverlayState extends State<Hands3dOverlay> {
         oldWidget.showRight != widget.showRight ||
         oldWidget.leftColor != widget.leftColor ||
         oldWidget.rightColor != widget.rightColor ||
+        oldWidget.diagMode != widget.diagMode ||
+        oldWidget.diagStrength != widget.diagStrength ||
+        oldWidget.diagWidth != widget.diagWidth ||
+        oldWidget.diagDensity != widget.diagDensity ||
         oldWidget.stageSize != widget.stageSize ||
         oldWidget.config.zoom != widget.config.zoom ||
         oldWidget.config.scrollKeys != widget.config.scrollKeys) {
@@ -214,7 +228,9 @@ class _Hands3dOverlayState extends State<Hands3dOverlay> {
     final renderKey = '$nowMs|${widget.songVersion}|${widget.style.code}|'
         '${(widget.opacity * 100).round()}|${widget.showLeft}|${widget.showRight}|'
         '$fbW|$fbH|${widget.config.zoom.toStringAsFixed(3)}|'
-        '${widget.config.scrollKeys.toStringAsFixed(3)}|$leftArgb|$rightArgb';
+        '${widget.config.scrollKeys.toStringAsFixed(3)}|$leftArgb|$rightArgb|'
+        '${widget.diagMode}|${widget.diagStrength.toStringAsFixed(3)}|'
+        '${widget.diagWidth.toStringAsFixed(3)}|${widget.diagDensity.toStringAsFixed(3)}';
     if (renderKey == _lastRenderKey) return;
     _lastRenderKey = renderKey;
 
@@ -272,6 +288,10 @@ class _Hands3dOverlayState extends State<Hands3dOverlay> {
       opacity: widget.opacity,
       leftArgb: leftArgb,
       rightArgb: rightArgb,
+      diagMode: widget.diagMode,
+      diagStrength: widget.diagStrength,
+      diagWidth: widget.diagWidth,
+      diagDensity: widget.diagDensity,
     );
     if (rgba == null) return;
 
