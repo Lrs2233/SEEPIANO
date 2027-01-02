@@ -53,6 +53,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   late final TransportClock _clock;
   NativeAudioEngine? _engine;
   bool _sf2Initialized = false;
+  bool _sf2Retrying = false;
   bool _fingeringPending = false;
   int _handsVersion = 0;
   late final SongDocument _doc;
@@ -188,6 +189,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _onClockPlayState() {
     final playing = _clock.isPlaying;
     if (_playingNotifier.value != playing) _playingNotifier.value = playing;
+    if (playing) _retryRestoreSf2OnPlay();
     if (!Platform.isAndroid) return;
     // 练习模式是静音的（不出声）——不需要后台播放前台服务。
     // 练习中 play/pause 反复 startForegroundService / stopService 在 Android 上
@@ -295,6 +297,28 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
+  /// 保险：若按播放时音色仍未恢复（启动加载失败等），自动按上次选的 SF2 再加载一次。
+  void _retryRestoreSf2OnPlay() {
+    final engine = _engine;
+    if (engine == null || engine.hasFont || _sf2Retrying) return;
+    final settings = SettingsScope.of(context);
+    final path = settings.value.sf2Path;
+    if (path.isEmpty) return;
+    _sf2Retrying = true;
+    unawaited(() async {
+      try {
+        final rc = await engine.loadSf2InBackground(path);
+        if (rc > 0) {
+          engine.selectPreset(settings.value.sf2Preset.clamp(0, rc - 1));
+          if (mounted) setState(() {});
+        }
+      } catch (_) {
+      } finally {
+        _sf2Retrying = false;
+      }
+    }());
+  }
+
   /// 启动时恢复音色：上次保存的 SF2；没有保存 → 使用内置钢琴音色。
   void _applyInitialSf2(AppSettings v) {
     final engine = _engine;
@@ -306,15 +330,30 @@ class _PlayerScreenState extends State<PlayerScreen>
       } catch (_) {}
       setState(() {});
     } else {
-      unawaited(_loadInitialSf2(engine, v));
+      // 延后到当前帧结束后再启动后台 isolate：首帧构建期 spawn isolate 在部分 Android 机型上可能失败，
+      // 导致启动时自定义 SF2 没被加载 → 落回刺耳的占位音源。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadInitialSf2(engine, v));
+      });
     }
   }
 
   Future<void> _loadInitialSf2(NativeAudioEngine engine, AppSettings v) async {
-    final rc = await engine.loadSf2InBackground(v.sf2Path);
+    var rc = -1;
+    try {
+      rc = await engine.loadSf2InBackground(v.sf2Path);
+    } catch (_) {}
     if (!mounted) return;
+    if (rc <= 0) {
+      // 兜底：后台 isolate 加载失败 → 在主 isolate 同步再试一次（Android 上偶发）
+      try {
+        rc = engine.loadSf2(v.sf2Path);
+      } catch (_) {}
+      if (!mounted) return;
+    }
     if (rc > 0) {
       engine.selectPreset(v.sf2Preset.clamp(0, rc - 1));
+      setState(() {});
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('SF2 音色加载失败：${v.sf2Path}')),

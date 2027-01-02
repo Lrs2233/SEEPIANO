@@ -262,7 +262,7 @@ class SettingsController extends ChangeNotifier {
     try {
       final f = File(path);
       await f.parent.create(recursive: true);
-      await f.writeAsString(jsonEncode(_value.toJson()));
+      await f.writeAsString(jsonEncode(_value.toJson()), flush: true);
     } catch (_) {
       // 写入失败不影响本次会话使用
     }

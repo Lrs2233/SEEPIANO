@@ -83,8 +83,18 @@ class _SoundFontSheetState extends State<SoundFontSheet> {
       _busy = true;
       _error = null;
     });
-    final rc = await engine.loadSf2InBackground(path);
+    var rc = -1;
+    try {
+      rc = await engine.loadSf2InBackground(path);
+    } catch (_) {}
     if (!mounted) return;
+    if (rc <= 0) {
+      // 兜底：后台 isolate 加载失败 → 主 isolate 同步再试一次
+      try {
+        rc = engine.loadSf2(path);
+      } catch (_) {}
+      if (!mounted) return;
+    }
     if (rc > 0) {
       engine.selectPreset(0);
       final presets = engine.presets();
@@ -93,7 +103,7 @@ class _SoundFontSheetState extends State<SoundFontSheet> {
         path,
         ...cur.sf2History.where((p) => p != path),
       ];
-      widget.settings.update(cur.copyWith(
+      await widget.settings.update(cur.copyWith(
         sf2Path: path,
         sf2Preset: 0,
         sf2History: history.take(8).toList(),

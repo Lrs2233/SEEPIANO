@@ -12,12 +12,14 @@ import 'layout_strategy.dart';
 import 'waterfall_config.dart';
 
 /// 绘制键盘：[pressedColors] 为当前按下的 MIDI 音高 → 高亮色。
+/// [outlineKeys]：练习等待时「该按的正确琴键」——只画白色框选（不填色）。
 void paintKeyboard(
   Canvas canvas,
   Size size,
   WaterfallConfig config,
-  Map<int, Color> pressedColors,
-) {
+  Map<int, Color> pressedColors, {
+  Set<int>? outlineKeys,
+}) {
   const strategy = VerticalLayout();
   final rect = strategy.keyboardRect(size, config);
   if (config.whiteKeyCount <= 0) return;
@@ -46,6 +48,9 @@ void paintKeyboard(
     canvas.drawRRect(
         rr, pressed != null ? (Paint()..color = pressed) : whitePaint);
     canvas.drawRRect(rr, whiteBorder);
+    if (outlineKeys != null && outlineKeys.contains(key)) {
+      _paintKeyOutline(canvas, rr);
+    }
   }
 
   // 2) 黑键：叠加在白键交界处，上方 60% 高
@@ -59,7 +64,29 @@ void paintKeyboard(
     final pressed = pressedColors[key];
     canvas.drawRRect(
         rr, pressed != null ? (Paint()..color = pressed) : blackPaint);
+    if (outlineKeys != null && outlineKeys.contains(key)) {
+      _paintKeyOutline(canvas, rr);
+    }
   }
 
   canvas.restore();
+}
+
+/// 练习等待时的「正确琴键」提示：白色描边框（外面再垫一圈深色描边，白键上也看得清）。
+void _paintKeyOutline(Canvas canvas, RRect rr) {
+  final inset = rr.deflate(1.8);
+  canvas.drawRRect(
+    inset,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5.2
+      ..color = const Color(0xAA000000),
+  );
+  canvas.drawRRect(
+    inset,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.6
+      ..color = const Color(0xFFFFFFFF),
+  );
 }

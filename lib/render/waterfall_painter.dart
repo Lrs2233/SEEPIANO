@@ -125,29 +125,37 @@ class WaterfallPainter extends CustomPainter {
 
     // 键盘 + 当前按键高亮（高亮色 = 该音符的颜色）
     final pressedColors = <int, Color>{};
-    for (final n in visible) {
-      if (n.tickOn <= nowTick && nowTick < song.soundingEndTick(n)) {
-        pressedColors[n.key] = _noteColor(n);
-      }
-    }
-    final ext = inputPressedKeys;
-    if (ext != null) {
-      for (final k in ext) {
-        pressedColors[k] = defaultNoteColors.isNotEmpty
-            ? defaultNoteColors[0]
-            : const Color(0xFF6750A4);
-      }
-    }
-    // 练习等待按键：整组 expected 的键全部点亮（30ms 和弦容差：a、b 一起亮）
     final hint = practiceHintKeys;
     if (hint != null) {
-      for (final k in hint) {
-        pressedColors[k] = defaultNoteColors.isNotEmpty
-            ? defaultNoteColors[0]
-            : const Color(0xFF6750A4);
+      // 练习等待按键：正确琴键只画白色框选（不填色，不再用音符色）。
+      // 用户在电钢上按下的键：按对（属于 hint）→ 音符色高亮；按错 → 灰色高亮。
+      final ext = inputPressedKeys;
+      if (ext != null) {
+        for (final k in ext) {
+          pressedColors[k] = hint.contains(k)
+              ? (defaultNoteColors.isNotEmpty
+                  ? defaultNoteColors[0]
+                  : const Color(0xFF6750A4))
+              : const Color(0xFF8D8D8D);
+        }
       }
+      paintKeyboard(canvas, size, config, pressedColors, outlineKeys: hint);
+    } else {
+      for (final n in visible) {
+        if (n.tickOn <= nowTick && nowTick < song.soundingEndTick(n)) {
+          pressedColors[n.key] = _noteColor(n);
+        }
+      }
+      final ext = inputPressedKeys;
+      if (ext != null) {
+        for (final k in ext) {
+          pressedColors[k] = defaultNoteColors.isNotEmpty
+              ? defaultNoteColors[0]
+              : const Color(0xFF6750A4);
+        }
+      }
+      paintKeyboard(canvas, size, config, pressedColors);
     }
-    paintKeyboard(canvas, size, config, pressedColors);
 
     // 指法：开启后在琴键位置实时显示正在弹奏音符的手指序号（取代虚拟双手渲染）
     if (showFingering) {
