@@ -43,13 +43,30 @@ class BackupImportResult {
     required this.handsAdded,
     required this.handsSkipped,
     required this.settingsApplied,
+    this.songsReplaced = 0,
+    this.handsOverwritten = 0,
   });
 
   final int songsAdded;
   final int songsSkipped;
+
+  /// 覆盖模式下被「包里的同名歌曲」替换掉的本机歌曲数。
+  final int songsReplaced;
   final int handsAdded;
   final int handsSkipped;
+
+  /// 覆盖模式下被包里的指法记录覆盖掉的本机记录数。
+  final int handsOverwritten;
   final bool settingsApplied;
+}
+
+/// 导入方式。
+enum ImportMode {
+  /// 只新增：已存在的歌曲/指法保留本机；同名但内容不同的歌都保留。
+  merge,
+
+  /// 覆盖：同名歌曲替换本机（先移本机那份）、同 midiHash 的指法用包里的覆盖。
+  overwrite,
 }
 
 class DataPackage {
@@ -164,6 +181,7 @@ class DataPackage {
     Uint8List zipBytes, {
     SettingsController? settings,
     bool applySettings = true,
+    ImportMode mode = ImportMode.merge,
   }) async {
     final archive = ZipDecoder().decodeBytes(zipBytes);
     final mf = _find(archive, 'manifest.json');
@@ -178,9 +196,14 @@ class DataPackage {
     final lib = await SongLibrary.forApp();
     final existing = await lib.list();
     final existingIds = <String>{for (final s in existing) s.id};
+    final byName = <String, List<LibrarySong>>{};
+    for (final s in existing) {
+      (byName[s.name.toLowerCase()] ??= <LibrarySong>[]).add(s);
+    }
 
     int songsAdded = 0;
     int songsSkipped = 0;
+    int songsReplaced = 0;
     final songs = (manifest['songs'] as List?) ?? const <Object?>[];
     for (final e in songs) {
       if (e is! Map) continue;
@@ -188,21 +211,39 @@ class DataPackage {
       final name = e['name']?.toString() ?? 'song.mid';
       if (id.isEmpty) continue;
       if (existingIds.contains(id)) {
-        songsSkipped++;
+        songsSkipped++; // 内容完全一样 → 跳过
         continue;
       }
       final af = _find(archive, 'songs/$id.mid');
       if (af == null) continue;
       final bytes = _bytesOf(af);
       if (bytes.isEmpty) continue;
+
+      if (mode == ImportMode.overwrite) {
+        // 覆盖模式：先把本机同名的旧歌移除（app 副本），再导入包里的
+        final hits = byName[SongLibrary.sanitizeName(name).toLowerCase()] ??
+            const <LibrarySong>[];
+        for (final h in hits) {
+          await lib.remove(h.id);
+          existingIds.remove(h.id);
+          songsReplaced++;
+        }
+        byName.remove(SongLibrary.sanitizeName(name).toLowerCase());
+      }
       await lib.addBytes(name: name, bytes: bytes);
       existingIds.add(id);
+      final lk = SongLibrary.sanitizeName(name).toLowerCase();
+      byName.putIfAbsent(lk, () => <LibrarySong>[]).add(LibrarySong(
+          id: id,
+          name: SongLibrary.sanitizeName(name),
+          addedAt: DateTime.now().toIso8601String()));
       songsAdded++;
     }
 
     final handStore = await HandDataStore.forApp();
     int handsAdded = 0;
     int handsSkipped = 0;
+    int handsOverwritten = 0;
     try {
       await handStore.dir.create(recursive: true);
     } catch (_) {}
@@ -212,13 +253,19 @@ class DataPackage {
       if (!n.endsWith('.json') || n == 'index.json') continue;
       final target = File('${handStore.dir.path}${Platform.pathSeparator}$n');
       if (await target.exists()) {
-        handsSkipped++; // 已存在 → 不覆盖
+        if (mode == ImportMode.merge) {
+          handsSkipped++; // 合并：已存在 → 保留本机、不覆盖
+          continue;
+        }
+        // 覆盖：用包里的指法记录覆盖本机（同一 midiHash）
+        await target.writeAsBytes(_bytesOf(f), flush: true);
+        handsOverwritten++;
         continue;
       }
       await target.writeAsBytes(_bytesOf(f), flush: true);
       handsAdded++;
     }
-    if (handsAdded > 0) {
+    if (handsAdded > 0 || handsOverwritten > 0) {
       try {
         await handStore.rebuildIndex();
       } catch (_) {}
@@ -248,8 +295,10 @@ class DataPackage {
     return BackupImportResult(
       songsAdded: songsAdded,
       songsSkipped: songsSkipped,
+      songsReplaced: songsReplaced,
       handsAdded: handsAdded,
       handsSkipped: handsSkipped,
+      handsOverwritten: handsOverwritten,
       settingsApplied: settingsApplied,
     );
   }

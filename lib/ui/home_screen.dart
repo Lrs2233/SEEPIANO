@@ -186,6 +186,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final text = Theme.of(context).textTheme;
     final settings = SettingsScope.of(context).value;
     final recent = settings.recentMidis;
+    final nameCounts = <String, int>{};
+    for (final s in _songs) {
+      nameCounts[s.name] = (nameCounts[s.name] ?? 0) + 1;
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('SEEPIANO'),
@@ -258,6 +262,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                       overflow: TextOverflow.ellipsis,
                                       style: text.titleMedium,
                                     ),
+                                    subtitle: (nameCounts[s.name] ?? 0) > 1
+                                        ? Text(
+                                            '同名另一版本 · #${s.id.substring(0, 6)}')
+                                        : null,
                                     trailing: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [

@@ -435,31 +435,80 @@ class SettingsPage extends StatelessWidget {
         return;
       }
       if (!context.mounted) return;
+      var overwrite = false;
+      var applySettings = true;
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('导入数据包'),
-          content: Text('包内：${summary.songCount} 首歌曲、${summary.handCount} 个指法记录'
-              '${summary.hasSettings ? '、设置' : ''}。\n\n'
-              '导入只新增：本机已有的歌曲/指法会跳过，不会覆盖或删除本机数据。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('导入数据包'),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                        '包内：${summary.songCount} 首歌曲、${summary.handCount} 个指法记录'
+                        '${summary.hasSettings ? '、设置' : ''}。'),
+                    const SizedBox(height: 12),
+                    SegmentedButton<bool>(
+                      segments: const <ButtonSegment<bool>>[
+                        ButtonSegment<bool>(
+                            value: false, label: Text('合并（只新增）')),
+                        ButtonSegment<bool>(value: true, label: Text('覆盖本机')),
+                      ],
+                      selected: <bool>{overwrite},
+                      onSelectionChanged: (sel) =>
+                          setDialogState(() => overwrite = sel.first),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      overwrite
+                          ? '用包里的替换本机同名歌曲；同内容的指法记录也会被包里的覆盖。'
+                          : '已存在的歌曲/指法保留本机；同名但内容不同的歌都保留。',
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                    if (summary.hasSettings)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: applySettings,
+                        title: const Text('同时应用数据包里的设置'),
+                        subtitle: const Text('外观 / 偏好等（本机路径字段保留）'),
+                        onChanged: (x) =>
+                            setDialogState(() => applySettings = x ?? false),
+                      ),
+                  ],
+                ),
+              ),
             ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('导入'),
-            ),
-          ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(overwrite ? '覆盖导入' : '导入'),
+              ),
+            ],
+          ),
         ),
       );
       if (ok != true) return;
-      final res = await DataPackage.importBytes(bytes, settings: controller);
+      final res = await DataPackage.importBytes(bytes,
+          settings: controller,
+          applySettings: applySettings,
+          mode: overwrite ? ImportMode.overwrite : ImportMode.merge);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('导入完成：歌曲 +${res.songsAdded}（已有 ${res.songsSkipped} 跳过）、'
-              '指法 +${res.handsAdded}（已有 ${res.handsSkipped} 跳过）'
+          content: Text('导入完成：歌曲 +${res.songsAdded}'
+              '${res.songsReplaced > 0 ? '（替换 ${res.songsReplaced}）' : ''}'
+              '、已有 ${res.songsSkipped} 跳过；'
+              '指法 +${res.handsAdded}'
+              '${res.handsOverwritten > 0 ? '（覆盖 ${res.handsOverwritten}）' : ''}'
+              '、已有 ${res.handsSkipped} 跳过'
               '${res.settingsApplied ? '、设置已应用' : ''}')));
     } catch (e) {
       if (context.mounted) {
