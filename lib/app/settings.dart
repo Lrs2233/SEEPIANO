@@ -25,10 +25,10 @@ class AppSettings {
     this.hand3dOpacity = 0.78,
     this.hand3dShowLeft = true,
     this.hand3dShowRight = true,
-    this.hand3dDiagMode = 0,
-    this.hand3dDiagStrength = 0.52,
-    this.hand3dDiagWidth = 0.082,
-    this.hand3dDiagDensity = 1.0,
+    this.hand3dDiagMode = 1,
+    this.hand3dDiagStrength = 0.0,
+    this.hand3dDiagWidth = 0.03,
+    this.hand3dDiagDensity = 2.0,
     this.velocityMode = 0,
     this.sf2History = const <String>[],
     this.homeBackdrop = const BackdropConfig(),
@@ -209,14 +209,13 @@ class AppSettings {
           ((j['hand3dOpacity'] as num?)?.toDouble() ?? 0.78).clamp(0.20, 1.0),
       hand3dShowLeft: j['hand3dShowLeft'] as bool? ?? true,
       hand3dShowRight: j['hand3dShowRight'] as bool? ?? true,
-      hand3dDiagMode: ((j['hand3dDiagMode'] as num?)?.toInt() ?? 0).clamp(0, 2),
-      hand3dDiagStrength:
-          ((j['hand3dDiagStrength'] as num?)?.toDouble() ?? 0.52)
-              .clamp(0.0, 1.0),
-      hand3dDiagWidth: ((j['hand3dDiagWidth'] as num?)?.toDouble() ?? 0.082)
+      hand3dDiagMode: ((j['hand3dDiagMode'] as num?)?.toInt() ?? 1).clamp(0, 2),
+      hand3dDiagStrength: ((j['hand3dDiagStrength'] as num?)?.toDouble() ?? 0.0)
+          .clamp(0.0, 1.0),
+      hand3dDiagWidth: ((j['hand3dDiagWidth'] as num?)?.toDouble() ?? 0.03)
           .clamp(0.03, 0.16),
       hand3dDiagDensity:
-          ((j['hand3dDiagDensity'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 2.0),
+          ((j['hand3dDiagDensity'] as num?)?.toDouble() ?? 2.0).clamp(0.5, 2.0),
       velocityMode: (j['velocityMode'] as num?)?.toInt() ??
           (j['showVelocity'] == true ? 2 : 0),
       sf2History: <String>[
