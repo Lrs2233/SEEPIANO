@@ -836,25 +836,34 @@ static void render_one_hand(
                     float fv = w0 * v0 + w1 * v1 + w2 * v2;
                     float rz = w0 * p0z + w1 * p1z + w2 * p2z;
 
-                    /* 1) 沿手指走向的纵向流线（主脊线 u = 3*k 更亮）+ 垂直绕指的横环（v = 整数） */
+                    /* 1) 纵向流线（沿手指/手背走向）+ 斜向“能量流”细线；
+                     *    彻底去掉原来的垂直横环（v 整数线），消除正交方格感 */
                     float du = fabsf(fu - floorf(fu + 0.5f));
-                    float dv = fabsf(fv - floorf(fv + 0.5f));
                     float gz = rz * 4.40f;
                     float dz = fabsf(gz - floorf(gz + 0.5f));
 
-                    /* 检测是否位于每根手指/肌腱正中主脊（u 接近 3 的倍数） */
+                    /* 每根手指/肌腱正中主脊（u 接近 3 的倍数） */
                     float spine_d = fabsf(fu / 3.0f - floorf(fu / 3.0f + 0.5f)) * 3.0f;
                     float is_spine = 1.0f - mw_clampf((spine_d - 0.055f) / 0.085f, 0.0f, 1.0f);
 
                     float lu = 1.0f - mw_clampf((du - 0.038f) / 0.068f, 0.0f, 1.0f);
-                    float lv = 1.0f - mw_clampf((dv - 0.036f) / 0.068f, 0.0f, 1.0f);
+
+                    /* 两组 45° 斜向交织的能量流线，替代原来的横向 v 环 */
+                    float diag_a = fu + fv;
+                    float diag_b = fu - fv;
+                    float dda = fabsf(diag_a - floorf(diag_a + 0.5f));
+                    float ddb = fabsf(diag_b - floorf(diag_b + 0.5f));
+                    float lda = 1.0f - mw_clampf((dda - 0.048f) / 0.082f, 0.0f, 1.0f);
+                    float ldb = 1.0f - mw_clampf((ddb - 0.048f) / 0.082f, 0.0f, 1.0f);
+                    float ldiag = fmaxf(lda, ldb);
+
                     float lz = 1.0f - mw_clampf((dz - 0.028f) / 0.062f, 0.0f, 1.0f);
 
-                    /* 纵向流线为主、横环略纤细轻盈，主脊线能量更强，彻底摆脱死板方格感 */
-                    float wire = fmaxf(fmaxf(lu * 0.90f, is_spine * 1.05f), lv * 0.78f);
-                    float node = lu * lv; /* 经纬交叉节点微星光 */
-                    float topo = lz * 0.36f;
-                    float line_energy = mw_clampf(fmaxf(wire, topo) + node * 0.32f, 0.0f, 1.0f);
+                    /* 纵向流线为主、主脊更强；斜向流线更细更弱；等高轮廓 + 菲涅尔边缘光兜底 */
+                    float wire = fmaxf(fmaxf(lu * 0.95f, is_spine * 1.05f), ldiag * 0.52f);
+                    float node = (lu * ldiag) * 0.55f; /* 斜向交叉节点微光（不再直角格点） */
+                    float topo = lz * 0.42f;
+                    float line_energy = mw_clampf(fmaxf(wire, topo) + node * 0.26f, 0.0f, 1.0f);
 
                     /* 2) 菲涅尔全息发光边缘轮廓 + 柔和立体明暗 */
                     float nzc = mw_clampf(nz, 0.0f, 1.0f);
